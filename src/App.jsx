@@ -46,6 +46,15 @@ import AdminView from './components/AdminView';
 const STORAGE_KEY = 'dental_guru_guide_session_v2';
 const SAMPLES_KEY = 'dgg_show_samples_v2';
 
+async function hashPassword(plain) {
+  const enc = new TextEncoder().encode(String(plain || ''));
+  const buf = await crypto.subtle.digest('SHA-256', enc);
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+
 export default function App() {
   const [user, setUser] = useState(() => {
     try {
@@ -92,6 +101,9 @@ export default function App() {
   // Auth form fields
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [setPasswordMode, setSetPasswordMode] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState('student_intern');
@@ -409,7 +421,44 @@ export default function App() {
       notify('WhatsApp number not found. Switch to Register to create a profile.', 'error');
       return;
     }
+
+    if (!password || password.length < 6) {
+      notify('Please enter a password (at least 6 characters).', 'error');
+      return;
+    }
+
+    const enteredHash = await hashPassword(password);
+
+    // If an older account has no password yet, let them set one right now
+    if (!data.password_hash) {
+      if (!setPasswordMode) {
+        setSetPasswordMode(true);
+        notify('No password set for this account yet. Re-enter your new password and click Save & Login.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        notify('Passwords do not match.', 'error');
+        return;
+      }
+      const { error: upErr } = await supabase
+        .from('profiles')
+        .update({ password_hash: enteredHash })
+        .eq('id', data.id);
+      if (upErr) {
+        notify(`Could not save password: ${upErr.message}`, 'error');
+        return;
+      }
+      data.password_hash = enteredHash;
+      setSetPasswordMode(false);
+      notify('Password saved!');
+    } else if (data.password_hash !== enteredHash) {
+      notify('Incorrect password for this phone number.', 'error');
+      return;
+    }
+
     saveUser(data);
+    setPassword('');
+    setConfirmPassword('');
     setShowAuthModal(false);
     notify(`Welcome back, ${data.full_name}`);
     if (pendingActionListing) {
@@ -429,6 +478,10 @@ export default function App() {
       return;
     }
     const needsCouncilReg = role !== 'student_intern' && role !== 'assistant';
+    if (!password || password.length < 6) {
+      notify('Please create a password (at least 6 characters).', 'error');
+      return;
+    }
     if (needsCouncilReg && !regNumber.trim()) {
       notify('State Dental Council Registration Number is required.', 'error');
       return;
@@ -495,6 +548,7 @@ export default function App() {
     }
 
     payload.email = cleanEmail;
+    payload.password_hash = await hashPassword(password);
 
     let insRes = await supabase.from('profiles').insert([payload]).select().single();
     if (insRes.error && String(insRes.error.message || '').toLowerCase().includes('email')) {
@@ -529,6 +583,9 @@ export default function App() {
     setRole(selectedRole);
     setOtpStep(false);
     setOtpInput('');
+    setPassword('');
+    setConfirmPassword('');
+    setSetPasswordMode(false);
     setAuthMode('register');
     setShowAuthModal(true);
   }
@@ -1002,13 +1059,20 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             {authMode === 'login' ? (
               <form onSubmit={handleLogin} className="form-stack">
                 <input type="tel" placeholder="Registered WhatsApp Number" value={phone} onChange={(e) => setPhone(e.target.value)} required />
-                <button type="submit" className="btn-primary btn-block">Login</button>
+                <input type="password" placeholder="Password (min 6 chars)" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                {setPasswordMode && (
+                  <input type="password" placeholder="Confirm New Password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
+                )}
+                <button type="submit" className="btn-primary btn-block">
+                  {setPasswordMode ? 'Save Password & Login' : 'Login'}
+                </button>
               </form>
             ) : (
               <form onSubmit={handleRegister} className="form-stack">
                 <input placeholder="Full Name (e.g. Dr. Aditi Rao)" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
                 <input type="email" placeholder="Email Address (for OTP verification) *" value={email} onChange={(e) => setEmail(e.target.value)} required />
                 <input type="tel" placeholder="WhatsApp Number" value={phone} onChange={(e) => setPhone(e.target.value)} required />
+                <input type="password" placeholder="Create Password (min 6 chars) *" value={password} onChange={(e) => setPassword(e.target.value)} required />
                 <select value={role} onChange={(e) => setRole(e.target.value)}>
                   <option value="student_intern">Final-Year / Intern (Observership Cohorts Only)</option>
                   <option value="bds">Registered BDS Graduate</option>
