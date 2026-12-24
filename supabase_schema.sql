@@ -1,13 +1,11 @@
 -- =========================================================================
--- Dental Guru Guide (3-Tab PWA) — Supabase Schema & 2026 Safe Migration
--- Safe to run on BOTH a brand-new project AND an existing 4-table project.
--- Run inside: Supabase Dashboard -> SQL Editor -> New Query -> Run
+-- Dental Guru Guide V2 — FULL FRESH SCHEMA (All 8 Tables + 2026 GRANTs)
+-- Safe on a brand-new project OR an existing V1 project.
 -- =========================================================================
 
--- 1. Profiles (Clinics, Final-Year/Interns, Registered BDS, MDS, Admin)
 CREATE TABLE IF NOT EXISTS public.profiles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  role TEXT NOT NULL CHECK (role IN ('clinic', 'student_intern', 'bds', 'mds', 'admin')),
+  role TEXT NOT NULL CHECK (role IN ('clinic', 'student_intern', 'bds', 'mds', 'assistant', 'admin')),
   full_name TEXT NOT NULL,
   phone TEXT NOT NULL UNIQUE,
   area TEXT NOT NULL,
@@ -19,7 +17,6 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 2. Opt-in Clinics Directory
 CREATE TABLE IF NOT EXISTS public.clinics (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   owner_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -34,12 +31,10 @@ CREATE TABLE IF NOT EXISTS public.clinics (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Add Phase 2 columns non-destructively
 ALTER TABLE public.clinics ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE public.clinics ADD COLUMN IF NOT EXISTS equipment_tags TEXT[] DEFAULT '{}'::TEXT[];
 ALTER TABLE public.clinics ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT FALSE;
 
--- 3. Listings (Immersion Cohorts, Mentorships, Associate & Visiting MDS Jobs)
 CREATE TABLE IF NOT EXISTS public.listings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   clinic_id UUID REFERENCES public.clinics(id) ON DELETE CASCADE,
@@ -54,13 +49,90 @@ CREATE TABLE IF NOT EXISTS public.listings (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Add Phase 2 cohort/job columns non-destructively
 ALTER TABLE public.listings ADD COLUMN IF NOT EXISTS max_seats INT DEFAULT 4;
 ALTER TABLE public.listings ADD COLUMN IF NOT EXISTS schedule_dates TEXT;
 ALTER TABLE public.listings ADD COLUMN IF NOT EXISTS case_tags TEXT[] DEFAULT '{}'::TEXT[];
 ALTER TABLE public.listings ADD COLUMN IF NOT EXISTS salary_info TEXT;
 
--- Safely refresh listing_type CHECK constraint if table already existed
+CREATE TABLE IF NOT EXISTS public.bookings_applications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  listing_id UUID REFERENCES public.listings(id) ON DELETE CASCADE,
+  candidate_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+  status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'paid', 'completed', 'cancelled')),
+  payment_ref TEXT,
+  start_date DATE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.bookings_applications ADD COLUMN IF NOT EXISTS note TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_clinics_pincode ON public.clinics(pincode);
+CREATE INDEX IF NOT EXISTS idx_clinics_area ON public.clinics(area);
+CREATE INDEX IF NOT EXISTS idx_listings_type_status ON public.listings(listing_type, status);
+CREATE INDEX IF NOT EXISTS idx_bookings_listing_status ON public.bookings_applications(listing_id, status);
+
+CREATE OR REPLACE FUNCTION public.get_listing_seat_counts()
+RETURNS TABLE(listing_id UUID, taken_count BIGINT)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT b.listing_id, COUNT(*)::BIGINT AS taken_count
+  FROM public.bookings_applications b
+  WHERE b.status IN ('pending', 'approved', 'paid', 'completed')
+  GROUP BY b.listing_id;
+$$;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  public.profiles,
+  public.clinics,
+  public.listings,
+  public.bookings_applications
+TO anon, authenticated, service_role;
+
+GRANT EXECUTE ON FUNCTION public.get_listing_seat_counts() TO anon, authenticated, service_role;
+
+ALTER TABLE public.profiles DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.clinics DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.listings DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bookings_applications DISABLE ROW LEVEL SECURITY;
+
+-- =========================================================================
+-- Dental Guru Guide V2 — SAFE ADDITIVE MIGRATION
+-- Run this in Supabase Dashboard -> SQL Editor -> New Query -> Run
+-- Safe on your EXISTING jsaripktssizhprzemlz project (keeps all V1 data!).
+-- =========================================================================
+
+-- 1. Widen profiles role constraint to include Dental Assistants + consultant fields
+DO $$
+DECLARE
+  con_name TEXT;
+BEGIN
+  FOR con_name IN
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON c.conrelid = t.oid
+    JOIN pg_namespace n ON t.relnamespace = n.oid
+    WHERE n.nspname = 'public'
+      AND t.relname = 'profiles'
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) LIKE '%role%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.profiles DROP CONSTRAINT %I', con_name);
+  END LOOP;
+END $$;
+
+ALTER TABLE public.profiles
+  ADD CONSTRAINT profiles_role_check
+  CHECK (role IN ('clinic', 'student_intern', 'bds', 'mds', 'assistant', 'admin'));
+
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS bio TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS experience_years INT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS availability_days TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS fee_note TEXT;
+
+-- 2. Widen listings type constraint to allow Dental Assistant openings
 DO $$
 DECLARE
   con_name TEXT;
@@ -88,63 +160,89 @@ ALTER TABLE public.listings
     'mentorship',
     'specialty_shadowing',
     'job_associate',
-    'job_visiting_mds'
+    'job_visiting_mds',
+    'job_assistant'
   ));
 
--- 4. Applications & Cohort Seat Requests
-CREATE TABLE IF NOT EXISTS public.bookings_applications (
+-- 3. Clinic Daily Ops Checklist Logs
+CREATE TABLE IF NOT EXISTS public.clinic_checklists (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  listing_id UUID REFERENCES public.listings(id) ON DELETE CASCADE,
-  candidate_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
-  status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'paid', 'completed', 'cancelled')),
-  payment_ref TEXT,
-  start_date DATE,
+  owner_key TEXT NOT NULL,
+  profile_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  check_date DATE NOT NULL,
+  item_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  category TEXT NOT NULL,
+  is_done BOOLEAN DEFAULT FALSE,
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (owner_key, check_date, item_key)
+);
+
+-- 4. Ask a Mentor Q&A
+CREATE TABLE IF NOT EXISTS public.mentor_questions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  author_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  author_label TEXT NOT NULL,
+  is_anonymous BOOLEAN DEFAULT TRUE,
+  category TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT DEFAULT 'open' CHECK (status IN ('open', 'answered', 'hidden')),
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-ALTER TABLE public.bookings_applications ADD COLUMN IF NOT EXISTS note TEXT;
+CREATE TABLE IF NOT EXISTS public.mentor_answers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  question_id UUID REFERENCES public.mentor_questions(id) ON DELETE CASCADE,
+  author_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  author_label TEXT NOT NULL,
+  author_role TEXT DEFAULT 'bds',
+  body TEXT NOT NULL,
+  is_verified_mentor BOOLEAN DEFAULT FALSE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
 
--- 5. Indexes for snappy area/pincode filtering
-CREATE INDEX IF NOT EXISTS idx_clinics_pincode ON public.clinics(pincode);
-CREATE INDEX IF NOT EXISTS idx_clinics_area ON public.clinics(area);
-CREATE INDEX IF NOT EXISTS idx_listings_type_status ON public.listings(listing_type, status);
-CREATE INDEX IF NOT EXISTS idx_bookings_listing_status ON public.bookings_applications(listing_id, status);
+-- 5. Used Equipment & Clinic Space Marketplace
+CREATE TABLE IF NOT EXISTS public.marketplace_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  seller_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  seller_name TEXT NOT NULL,
+  seller_phone TEXT NOT NULL,
+  item_type TEXT NOT NULL CHECK (item_type IN ('sell', 'buy', 'rent')),
+  category TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  price INT DEFAULT 0,
+  condition TEXT DEFAULT 'Good',
+  area TEXT NOT NULL,
+  city TEXT DEFAULT 'Bengaluru',
+  image_url TEXT,
+  status TEXT DEFAULT 'open' CHECK (status IN ('open', 'sold', 'closed')),
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
 
--- 6. Seat Count RPC (exposes only aggregate counts, never candidate PII)
-CREATE OR REPLACE FUNCTION public.get_listing_seat_counts()
-RETURNS TABLE(listing_id UUID, taken_count BIGINT)
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT b.listing_id, COUNT(*)::BIGINT AS taken_count
-  FROM public.bookings_applications b
-  WHERE b.status IN ('pending', 'approved', 'paid', 'completed')
-  GROUP BY b.listing_id;
-$$;
+-- Indexes
+CREATE INDEX IF NOT EXISTS idx_checklists_owner_date ON public.clinic_checklists(owner_key, check_date);
+CREATE INDEX IF NOT EXISTS idx_mentor_q_status ON public.mentor_questions(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mentor_a_qid ON public.mentor_answers(question_id);
+CREATE INDEX IF NOT EXISTS idx_market_status_type ON public.marketplace_items(status, item_type);
 
--- 7. EXPLICIT DATA API GRANTS (Required by Supabase since May 30 / Oct 30, 2026)
--- Without these, new tables return Postgres error 42501: permission denied.
+-- 6. EXPLICIT DATA API GRANTS (Required for all new Supabase tables since May 30 / Oct 30, 2026)
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
-  public.profiles,
-  public.clinics,
-  public.listings,
-  public.bookings_applications
+  public.clinic_checklists,
+  public.mentor_questions,
+  public.mentor_answers,
+  public.marketplace_items
 TO anon, authenticated, service_role;
 
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.get_listing_seat_counts() TO anon, authenticated, service_role;
 
--- 8. Phase 1 Pilot vs Production Security Note
--- For the quick pilot (phone-only lookup without OTP), RLS stays off so the
--- MVP works immediately. BEFORE scaling beyond your trusted initial pilot
--- (and ahead of DPDP Rules enforcement in May 2027), switch logins to
--- Supabase Auth, enable RLS on all 4 tables, and revoke direct anon writes
--- on profiles/clinics/listings/bookings_applications.
-ALTER TABLE public.profiles DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.clinics DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.listings DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.bookings_applications DISABLE ROW LEVEL SECURITY;
+-- Phase 1 pilot mode: RLS off for quick MVP validation without OTP.
+-- BEFORE scaling beyond your trusted early pilot (and ahead of India DPDP Rules enforcement in May 2027),
+-- switch logins to Supabase Auth, enable RLS on all tables, and restrict anon write grants.
+ALTER TABLE public.clinic_checklists DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mentor_questions DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mentor_answers DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.marketplace_items DISABLE ROW LEVEL SECURITY;

@@ -1,11 +1,11 @@
 {
-  "name": "Dental Guru Guide \u2014 Dental Cohorts, Jobs & Clinics",
+  "name": "Dental Guru Guide \u2014 Dental Network & Clinic Hub",
   "short_name": "Dental Guru",
-  "description": "Curated small-batch private practice immersion cohorts, geo-matched dental jobs, and verified opt-in clinics.",
+  "description": "Curated small-batch clinical immersion cohorts, jobs, visiting MDS consultants, clinic tools, assistant training, daily quiz, mentor Q&A, and equipment board.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f7f5",
-  "theme_color": "#0f5132",
+  "background_color": "#f6f8f7",
+  "theme_color": "#0b4f3c",
   "orientation": "portrait-primary",
   "icons": [
     {

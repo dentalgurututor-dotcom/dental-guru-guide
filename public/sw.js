@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dental-guru-guide-v1';
+const CACHE_NAME = 'dental-guru-guide-v2';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', (event) => {
@@ -19,12 +19,10 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Never cache non-GET requests or Supabase API calls
-  if (request.method !== 'GET' || url.hostname.includes('supabase.co')) {
+  if (request.method !== 'GET' || url.hostname.includes('supabase.co') || url.hostname.includes('fonts.g')) {
     return;
   }
 
-  // Network-first for HTML/assets so Vercel deploys appear immediately
   event.respondWith(
     fetch(request)
       .then((response) => {
