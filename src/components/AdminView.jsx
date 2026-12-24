@@ -45,7 +45,11 @@ export default function AdminView({ v2Ready, showSamples, onToggleSamples, onPub
     if (res[0].data) setProfiles(res[0].data);
     if (res[1].data) setClinics(res[1].data);
     if (res[2].data) setListings(res[2].data);
-    if (res[3].data) setBookings(res[3].data);
+    if (res[3].error) {
+      notify(`Could not load bookings: ${res[3].error.message}`, 'error');
+    } else if (res[3].data) {
+      setBookings(res[3].data);
+    }
     if (v2Ready && res[4]?.data) setQuestions(res[4].data);
     if (v2Ready && res[5]?.data) setMarketItems(res[5].data);
   }
@@ -63,7 +67,18 @@ export default function AdminView({ v2Ready, showSamples, onToggleSamples, onPub
   }
 
   async function updateBookingStatus(id, status) {
-    await supabase.from('bookings_applications').update({ status }).eq('id', id);
+    const payload = { status };
+    if (status === 'paid') payload.payment_verified_at = new Date().toISOString();
+    let res = await supabase.from('bookings_applications').update(payload).eq('id', id);
+    // Fallback if payment_verified_at column doesn't exist yet
+    if (res.error) {
+      res = await supabase.from('bookings_applications').update({ status }).eq('id', id);
+    }
+    if (res.error) {
+      notify(`Could not update status: ${res.error.message}`, 'error');
+      return;
+    }
+    notify(`Status updated to ${status}.`);
     fetchAll();
     onPublicRefresh();
   }

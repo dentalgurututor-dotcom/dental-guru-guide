@@ -256,10 +256,16 @@ export default function App() {
       setClinics(clinicRes.data || []);
 
       // Only count seats that are paid / confirmed / completed (backend verified)
-      const fb = await supabase
+      let fb = await supabase
         .from('bookings_applications')
         .select('listing_id, status, review_rating, review_text')
         .in('status', ['paid', 'confirmed', 'completed']);
+      if (fb.error) {
+        fb = await supabase
+          .from('bookings_applications')
+          .select('listing_id, status')
+          .in('status', ['paid', 'confirmed', 'completed']);
+      }
       if (!fb.error && fb.data) {
         const map = {};
         const revMap = {};
@@ -296,12 +302,28 @@ export default function App() {
   }
 
   async function fetchMyRequests(candidateId) {
-    const { data, error } = await supabase
+    if (!candidateId || !supabase) return;
+    // Try v4 columns first
+    let res = await supabase
       .from('bookings_applications')
       .select('id, status, note, payment_ref, review_rating, review_text, cancellation_reason, created_at, listings(id, title, listing_type, student_fee, schedule_dates, clinics(clinic_name, area, pincode))')
       .eq('candidate_id', candidateId)
       .order('created_at', { ascending: false });
-    if (!error && data) setMyRequests(data);
+
+    // Fallback to base columns if v4 migration hasn't been run in Supabase yet
+    if (res.error) {
+      res = await supabase
+        .from('bookings_applications')
+        .select('id, status, note, created_at, listings(id, title, listing_type, student_fee, schedule_dates, clinics(clinic_name, area, pincode))')
+        .eq('candidate_id', candidateId)
+        .order('created_at', { ascending: false });
+    }
+
+    if (res.error) {
+      notify(`Could not load requests: ${res.error.message}`, 'error');
+      return;
+    }
+    setMyRequests(res.data || []);
   }
 
   
@@ -775,7 +797,10 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
 
         {tab === 'requests' && user && (
           <section className="panel-card">
-            <h2>My Requests &amp; Applications</h2>
+            <div className="panel-head-inline">
+              <h2>My Requests &amp; Applications</h2>
+              <button className="btn-ghost btn-sm" onClick={() => fetchMyRequests(user.id)}>Refresh</button>
+            </div>
             {myRequests.length === 0 ? (
               <p className="muted">No cohort seats or jobs requested yet.</p>
             ) : (
