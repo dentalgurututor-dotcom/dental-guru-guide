@@ -54,14 +54,26 @@ export default function LearnView({
   const [lang, setLang] = useState('en'); // 'en' | 'kn' | 'hi'
   const [activeModId, setActiveModId] = useState(ASSISTANT_MODULES[0].id);
   const [modAnswers, setModAnswers] = useState({});
+  const userProgressKey = user?.id ? `${MOD_PROGRESS_KEY}_${user.id}` : `${MOD_PROGRESS_KEY}_guest`;
+  const userStreakKey = user?.id ? `${QUIZ_STREAK_KEY}_${user.id}` : `${QUIZ_STREAK_KEY}_guest`;
+
   const [completedMods, setCompletedMods] = useState(() => {
     try {
-      const saved = localStorage.getItem(MOD_PROGRESS_KEY);
+      const saved = localStorage.getItem(user?.id ? `${MOD_PROGRESS_KEY}_${user.id}` : `${MOD_PROGRESS_KEY}_guest`);
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
     }
   });
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(userProgressKey);
+      setCompletedMods(saved ? JSON.parse(saved) : []);
+    } catch {
+      setCompletedMods([]);
+    }
+  }, [userProgressKey]);
   const [showBadgePrint, setShowBadgePrint] = useState(false);
 
   const activeMod = ASSISTANT_MODULES.find((m) => m.id === activeModId) || ASSISTANT_MODULES[0];
@@ -76,7 +88,7 @@ export default function LearnView({
       const next = [...completedMods, mod.id];
       setCompletedMods(next);
       try {
-        localStorage.setItem(MOD_PROGRESS_KEY, JSON.stringify(next));
+        localStorage.setItem(userProgressKey, JSON.stringify(next));
       } catch {}
     }
     notify(`Completed: ${mod.title}`);
@@ -87,7 +99,7 @@ export default function LearnView({
   const [quizPicked, setQuizPicked] = useState({});
   const [streakInfo, setStreakInfo] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem(QUIZ_STREAK_KEY) || '{"streak":0,"lastDate":"","bestScore":0}');
+      return JSON.parse(localStorage.getItem(userStreakKey) || '{"streak":0,"lastDate":"","bestScore":0}');
     } catch {
       return { streak: 0, lastDate: '', bestScore: 0 };
     }
@@ -112,7 +124,7 @@ export default function LearnView({
         };
         setStreakInfo(nextStreak);
         try {
-          localStorage.setItem(QUIZ_STREAK_KEY, JSON.stringify(nextStreak));
+          localStorage.setItem(userStreakKey, JSON.stringify(nextStreak));
         } catch {}
       }
     }

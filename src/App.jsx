@@ -115,6 +115,10 @@ export default function App() {
   const [myClinicRoster, setMyClinicRoster] = useState([]);
   const [submittingBooking, setSubmittingBooking] = useState(false);
   const [myClinic, setMyClinic] = useState(null);
+  const [myClinicListingType, setMyClinicListingType] = useState('cohort_2day');
+  const [otpStep, setOtpStep] = useState(false);
+  const [generatedOtp, setGeneratedOtp] = useState('');
+  const [otpInput, setOtpInput] = useState('');
   const [myRequests, setMyRequests] = useState([]);
 
   function notify(msg, type = 'success') {
@@ -454,6 +458,20 @@ export default function App() {
       payload.bio = bio.trim() || null;
     }
 
+    // Pilot OTP verification step before creating the account
+    if (!otpStep) {
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      setGeneratedOtp(code);
+      setOtpInput('');
+      setOtpStep(true);
+      notify(`Pilot OTP for ${payload.phone}: ${code} (swap with SMS gateway for live launch)`);
+      return;
+    }
+    if (otpInput.trim() !== generatedOtp) {
+      notify('Incorrect OTP. Please check the 6-digit code.', 'error');
+      return;
+    }
+
     const { data, error } = await supabase.from('profiles').insert([payload]).select().single();
     if (error) {
       if (String(error.message).toLowerCase().includes('unique') || error.code === '23505') {
@@ -480,6 +498,8 @@ export default function App() {
 
   function openRoleSignup(selectedRole) {
     setRole(selectedRole);
+    setOtpStep(false);
+    setOtpInput('');
     setAuthMode('register');
     setShowAuthModal(true);
   }
@@ -629,6 +649,11 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         </nav>
 
         <div className="topbar-actions">
+          {installPromptEvent && (
+            <button className="btn-ghost btn-sm" onClick={handleInstallApp}>
+              Install App
+            </button>
+          )}
           {user ? (
             <div className="account-menu">
               <button
@@ -707,7 +732,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             onGeoQuery={setGeoQuery}
             onRefresh={loadPublicData}
             onApply={startApplyFlow}
-            onHostCohort={() => (user?.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+            onHostCohort={() => { setMyClinicListingType('cohort_2day'); if (user?.role === 'clinic') navigate('my_clinic'); else openRoleSignup('clinic'); }}
             reviewsByListing={reviewsByListing}
             notify={notify}
           />
@@ -726,7 +751,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             onRefresh={loadPublicData}
             onApply={startApplyFlow}
             onJoinAsMds={() => openRoleSignup('mds')}
-            onPostJob={() => (user?.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+            onPostJob={() => { setMyClinicListingType('job_associate'); if (user?.role === 'clinic') navigate('my_clinic'); else openRoleSignup('clinic'); }}
           />
         )}
 
@@ -781,6 +806,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           <MyClinicView
             user={user}
             myClinic={myClinic}
+            initialListingType={myClinicListingType}
             roster={myClinicRoster}
             onRefreshRoster={() => myClinic && fetchMyClinicRoster(myClinic.id)}
             onClinicSaved={(data) => {
@@ -990,7 +1016,22 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                     I understand {APP_NAME} is a facilitator only. Unregistered students/interns may observe and assist on models only — no diagnosis, prescriptions, or live-patient procedures.
                   </span>
                 </label>
-                <button type="submit" className="btn-primary btn-block">Create Free Profile</button>
+                {otpStep && (
+                  <div className="banner banner-info form-stack">
+                    <span className="small">Enter the 6-digit OTP sent to <strong>{normalizePhone(phone)}</strong> to verify your mobile number.</span>
+                    <input
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="Enter 6-digit OTP"
+                      value={otpInput}
+                      onChange={(e) => setOtpInput(e.target.value)}
+                      required
+                    />
+                  </div>
+                )}
+                <button type="submit" className="btn-primary btn-block">
+                  {otpStep ? 'Verify OTP & Create Profile' : 'Send OTP & Continue'}
+                </button>
               </form>
             )}
           </div>

@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { supabase } from '../supabaseClient';
 import { EQUIPMENT_OPTIONS, PACKAGE_PRESETS, normalizePhone } from '../config';
 import { IconCheckCircle, IconPlus } from './Icons';
 
-export default function MyClinicView({ user, myClinic, roster = [], onRefreshRoster, onClinicSaved, onListingCreated, notify }) {
+export default function MyClinicView({ user, myClinic, initialListingType = 'cohort_2day', roster = [], onRefreshRoster, onClinicSaved, onListingCreated, notify }) {
   const [clinicName, setClinicName] = useState('');
   const [clinicAddress, setClinicAddress] = useState('');
   const [clinicMapsUrl, setClinicMapsUrl] = useState('');
@@ -13,7 +13,11 @@ export default function MyClinicView({ user, myClinic, roster = [], onRefreshRos
   const [acceptsObservers, setAcceptsObservers] = useState(true);
   const [acceptsMentees, setAcceptsMentees] = useState(false);
 
-  const [newType, setNewType] = useState('cohort_2day');
+  const [newType, setNewType] = useState(initialListingType || 'cohort_2day');
+
+  useEffect(() => {
+    if (initialListingType) setNewType(initialListingType);
+  }, [initialListingType]);
   const [newSchedule, setNewSchedule] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newSalary, setNewSalary] = useState('');
