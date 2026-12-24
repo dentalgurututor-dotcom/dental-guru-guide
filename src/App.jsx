@@ -316,6 +316,22 @@ export default function App() {
     if (!error && data) setMyClinicRoster(data);
   }
 
+  
+  async function submitUtrForRequest(bookingId) {
+    const utr = window.prompt('Enter your UPI UTR / Payment Reference ID after paying:');
+    if (!utr || !utr.trim()) return;
+    const { error } = await supabase
+      .from('bookings_applications')
+      .update({ payment_ref: utr.trim() })
+      .eq('id', bookingId);
+    if (error) {
+      notify(`Could not save UTR: ${error.message}`, 'error');
+      return;
+    }
+    notify('UTR submitted! Admin will verify and confirm your seat.');
+    await Promise.all([loadPublicData(), fetchMyRequests(user.id)]);
+  }
+
   async function cancelMyBooking(bookingId) {
     const reason = window.prompt('Optional cancellation reason:') ?? null;
     if (reason === null) return;
@@ -487,13 +503,13 @@ export default function App() {
           listing_id: activeListing.id,
           candidate_id: user.id,
           status: 'pending',
-          payment_ref: paymentRef.trim() || null,
+          payment_ref: null,
           note: bookingNote.trim() || null,
         },
       ]);
       if (error) throw error;
 
-      const summary = `Hi! I requested "${activeListing.title}" at ${activeListing.clinics?.clinic_name} (${activeListing.clinics?.area}) via ${APP_NAME}. Name: ${user.full_name}, Role: ${ROLE_LABELS[user.role]}, Phone: ${user.phone}.${paymentRef.trim() ? ` UTR: ${paymentRef.trim()}.` : ''}${bookingNote.trim() ? ` Note: ${bookingNote.trim()}` : ''}`;
+      const summary = `Hi! I requested "${activeListing.title}" at ${activeListing.clinics?.clinic_name} (${activeListing.clinics?.area}) via ${APP_NAME}. Name: ${user.full_name}, Role: ${ROLE_LABELS[user.role]}, Phone: ${user.phone}.${bookingNote.trim() ? ` Note: ${bookingNote.trim()}` : ''}`;
 
       setActiveListing(null);
       notify('Request submitted! Opening WhatsApp to confirm quickly.');
@@ -566,7 +582,9 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         <nav className="desktop-nav">
           {user ? (
             <>
-              <button className={tab === 'cohorts' ? 'active' : ''} onClick={() => navigate('cohorts')}>Cohorts</button>
+              {user.role !== 'clinic' && (
+                <button className={tab === 'cohorts' ? 'active' : ''} onClick={() => navigate('cohorts')}>Cohorts</button>
+              )}
               <button className={tab === 'jobs' ? 'active' : ''} onClick={() => navigate('jobs')}>Jobs &amp; MDS</button>
               <button className={tab === 'clinics' ? 'active' : ''} onClick={() => navigate('clinics')}>Clinics</button>
               <button className={tab === 'tools' ? 'active' : ''} onClick={() => navigate('tools', 'calc')}>Tools</button>
@@ -655,7 +673,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           />
         )}
 
-        {user && tab === 'cohorts' && (
+        {user && user.role !== 'clinic' && tab === 'cohorts' && (
           <CohortsView
             user={user}
             listings={listings}
@@ -776,6 +794,9 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                         <td><span className={`status-pill status-${r.status}`}>{r.status}</span></td>
                         <td>
                           <div className="btn-group">
+                            {(r.status === 'pending' || r.status === 'approved') && r.listings?.student_fee > 0 && !r.payment_ref && (
+                              <button className="btn-ghost btn-sm" onClick={() => submitUtrForRequest(r.id)}>Add UTR</button>
+                            )}
                             {(r.status === 'pending' || r.status === 'approved' || r.status === 'paid') && (
                               <button className="btn-pending" onClick={() => cancelMyBooking(r.id)}>Cancel</button>
                             )}
@@ -819,7 +840,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             <p className="muted small">Facilitator platform only. Registered clinical practitioners remain solely responsible for treatment decisions and patient consent.</p>
           </div>
           <div className="footer-links">
-            <button onClick={() => navigate('cohorts')}>Cohorts</button>
+            {user?.role !== 'clinic' && <button onClick={() => navigate('cohorts')}>Cohorts</button>}
             <button onClick={() => navigate('jobs')}>Jobs</button>
             <button onClick={() => navigate('tools', 'calc')}>Cost Calc</button>
             <button onClick={() => navigate('learn', 'assistant')}>Academy</button>
@@ -834,10 +855,12 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           <IconHome size={19} />
           <span>Home</span>
         </button>
-        <button className={tab === 'cohorts' ? 'active' : ''} onClick={() => navigate('cohorts')}>
-          <IconStethoscope size={19} />
-          <span>Cohorts</span>
-        </button>
+        {user?.role !== 'clinic' && (
+          <button className={tab === 'cohorts' ? 'active' : ''} onClick={() => navigate('cohorts')}>
+            <IconStethoscope size={19} />
+            <span>Cohorts</span>
+          </button>
+        )}
         <button className={tab === 'jobs' ? 'active' : ''} onClick={() => navigate('jobs')}>
           <IconBriefcase size={19} />
           <span>Jobs</span>
@@ -966,13 +989,6 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
               </p>
             )}
             <form onSubmit={confirmBooking} className="form-stack">
-              {activeListing.student_fee > 0 && (
-                <input
-                  placeholder="UPI UTR / Payment Ref ID (paste after paying via UPI)"
-                  value={paymentRef}
-                  onChange={(e) => setPaymentRef(e.target.value)}
-                />
-              )}
               <textarea
                 rows="3"
                 placeholder="Optional note (preferred timings, experience, cases you want to observe)..."

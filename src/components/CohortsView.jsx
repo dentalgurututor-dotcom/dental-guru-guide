@@ -189,7 +189,7 @@ export default function CohortsView({
                     </span>
                     {item.isDemo && <span className="badge badge-sample">Example Preview</span>}
                   </div>
-                  <span className="price">{formatINR(item.student_fee)}</span>
+                  {user?.role !== 'clinic' && <span className="price">{formatINR(item.student_fee)}</span>}
                 </div>
 
                 <h3>{item.title}</h3>
@@ -240,7 +240,7 @@ export default function CohortsView({
                     disabled={left === 0 || item.isDemo}
                     onClick={() => onApply(item)}
                   >
-                    {item.isDemo ? 'Sample Card — Live Soon' : left === 0 ? 'Waitlist Full' : `Reserve Seat · ${formatINR(item.student_fee)}`}
+                    {item.isDemo ? 'Sample Card — Live Soon' : left === 0 ? 'Waitlist Full' : user?.role === 'clinic' ? 'Host View Only' : `Reserve Seat · ${formatINR(item.student_fee)}`}
                   </button>
                   {!item.isDemo && (
                     <button
