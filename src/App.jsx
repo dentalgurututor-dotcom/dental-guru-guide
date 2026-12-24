@@ -90,7 +90,9 @@ export default function App() {
   const [geoQuery, setGeoQuery] = useState('');
 
   // Auth form fields
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [sendingOtp, setSendingOtp] = useState(false);
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState('student_intern');
   const [area, setArea] = useState('');
@@ -458,21 +460,48 @@ export default function App() {
       payload.bio = bio.trim() || null;
     }
 
-    // Pilot OTP verification step before creating the account
-    if (!otpStep) {
-      const code = String(Math.floor(100000 + Math.random() * 900000));
-      setGeneratedOtp(code);
-      setOtpInput('');
-      setOtpStep(true);
-      notify(`Pilot OTP for ${payload.phone}: ${code} (swap with SMS gateway for live launch)`);
-      return;
-    }
-    if (otpInput.trim() !== generatedOtp) {
-      notify('Incorrect OTP. Please check the 6-digit code.', 'error');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      notify('Please enter a valid email address for OTP verification.', 'error');
       return;
     }
 
-    const { data, error } = await supabase.from('profiles').insert([payload]).select().single();
+    // Real Supabase Email OTP step before creating the profile
+    if (!otpStep) {
+      setSendingOtp(true);
+      const { error: otpErr } = await supabase.auth.signInWithOtp({
+        email: cleanEmail,
+        options: { shouldCreateUser: true },
+      });
+      setSendingOtp(false);
+      if (otpErr) {
+        notify(`Could not send Email OTP: ${otpErr.message}`, 'error');
+        return;
+      }
+      setOtpInput('');
+      setOtpStep(true);
+      notify(`OTP sent to ${cleanEmail}. Check your inbox (and spam folder).`);
+      return;
+    }
+
+    const { error: verifyErr } = await supabase.auth.verifyOtp({
+      email: cleanEmail,
+      token: otpInput.trim(),
+      type: 'email',
+    });
+    if (verifyErr) {
+      notify(`Invalid or expired OTP: ${verifyErr.message}`, 'error');
+      return;
+    }
+
+    payload.email = cleanEmail;
+
+    let insRes = await supabase.from('profiles').insert([payload]).select().single();
+    if (insRes.error && String(insRes.error.message || '').toLowerCase().includes('email')) {
+      const { email: _ignored, ...payloadWithoutEmail } = payload;
+      insRes = await supabase.from('profiles').insert([payloadWithoutEmail]).select().single();
+    }
+    const { data, error } = insRes;
     if (error) {
       if (String(error.message).toLowerCase().includes('unique') || error.code === '23505') {
         notify('This WhatsApp number is already registered. Switch to Login.', 'error');
@@ -978,6 +1007,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             ) : (
               <form onSubmit={handleRegister} className="form-stack">
                 <input placeholder="Full Name (e.g. Dr. Aditi Rao)" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+                <input type="email" placeholder="Email Address (for OTP verification) *" value={email} onChange={(e) => setEmail(e.target.value)} required />
                 <input type="tel" placeholder="WhatsApp Number" value={phone} onChange={(e) => setPhone(e.target.value)} required />
                 <select value={role} onChange={(e) => setRole(e.target.value)}>
                   <option value="student_intern">Final-Year / Intern (Observership Cohorts Only)</option>
@@ -1018,7 +1048,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 </label>
                 {otpStep && (
                   <div className="banner banner-info form-stack">
-                    <span className="small">Enter the 6-digit OTP sent to <strong>{normalizePhone(phone)}</strong> to verify your mobile number.</span>
+                    <span className="small">Enter the 6-digit OTP sent to <strong>{email.trim().toLowerCase()}</strong>.</span>
                     <input
                       inputMode="numeric"
                       maxLength={6}
@@ -1029,8 +1059,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                     />
                   </div>
                 )}
-                <button type="submit" className="btn-primary btn-block">
-                  {otpStep ? 'Verify OTP & Create Profile' : 'Send OTP & Continue'}
+                <button type="submit" className="btn-primary btn-block" disabled={sendingOtp}>
+                  {sendingOtp ? 'Sending OTP...' : otpStep ? 'Verify OTP & Create Profile' : 'Send Email OTP & Continue'}
                 </button>
               </form>
             )}
