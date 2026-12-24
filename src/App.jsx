@@ -60,6 +60,7 @@ export default function App() {
   const [toolsSubTab, setToolsSubTab] = useState('calc');
   const [learnSubTab, setLearnSubTab] = useState('assistant');
   const [showMoreDrawer, setShowMoreDrawer] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
 
   const [showSamples, setShowSamples] = useState(() => {
     try {
@@ -240,24 +241,19 @@ export default function App() {
       setListings(listRes.data || []);
       setClinics(clinicRes.data || []);
 
-      if (!countRes.error && Array.isArray(countRes.data)) {
+      // Only count seats that are paid / confirmed / completed (backend verified)
+      const fb = await supabase
+        .from('bookings_applications')
+        .select('listing_id, status')
+        .in('status', ['paid', 'confirmed', 'completed']);
+      if (!fb.error && fb.data) {
         const map = {};
-        countRes.data.forEach((r) => {
-          map[r.listing_id] = Number(r.taken_count || 0);
+        fb.data.forEach((r) => {
+          map[r.listing_id] = (map[r.listing_id] || 0) + 1;
         });
         setSeatCounts(map);
       } else {
-        const fb = await supabase
-          .from('bookings_applications')
-          .select('listing_id, status')
-          .in('status', ['pending', 'approved', 'paid', 'completed']);
-        if (!fb.error && fb.data) {
-          const map = {};
-          fb.data.forEach((r) => {
-            map[r.listing_id] = (map[r.listing_id] || 0) + 1;
-          });
-          setSeatCounts(map);
-        }
+        setSeatCounts({});
       }
 
       await Promise.all([loadV2Data(), loadConsultants()]);
@@ -487,39 +483,65 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         </button>
 
         <nav className="desktop-nav">
-          <button className={tab === 'home' ? 'active' : ''} onClick={() => navigate('home')}>Home</button>
-          <button className={tab === 'cohorts' ? 'active' : ''} onClick={() => navigate('cohorts')}>Cohorts</button>
-          <button className={tab === 'jobs' ? 'active' : ''} onClick={() => navigate('jobs')}>Jobs &amp; MDS</button>
-          <button className={tab === 'clinics' ? 'active' : ''} onClick={() => navigate('clinics')}>Clinics</button>
-          <button className={tab === 'tools' ? 'active' : ''} onClick={() => navigate('tools', 'calc')}>Tools</button>
-          <button className={tab === 'learn' ? 'active' : ''} onClick={() => navigate('learn', 'assistant')}>Learn</button>
-          <button className={tab === 'market' ? 'active' : ''} onClick={() => navigate('market')}>Market</button>
-          {user?.role === 'clinic' && (
-            <button className={tab === 'my_clinic' ? 'active' : ''} onClick={() => navigate('my_clinic')}>My Clinic</button>
+          {user ? (
+            <>
+              <button className={tab === 'cohorts' ? 'active' : ''} onClick={() => navigate('cohorts')}>Cohorts</button>
+              <button className={tab === 'jobs' ? 'active' : ''} onClick={() => navigate('jobs')}>Jobs &amp; MDS</button>
+              <button className={tab === 'clinics' ? 'active' : ''} onClick={() => navigate('clinics')}>Clinics</button>
+              <button className={tab === 'tools' ? 'active' : ''} onClick={() => navigate('tools', 'calc')}>Tools</button>
+              <button className={tab === 'learn' ? 'active' : ''} onClick={() => navigate('learn', 'assistant')}>Learn</button>
+              <button className={tab === 'market' ? 'active' : ''} onClick={() => navigate('market')}>Market</button>
+              {user?.role === 'clinic' && (
+                <button className={tab === 'my_clinic' ? 'active' : ''} onClick={() => navigate('my_clinic')}>My Clinic</button>
+              )}
+              {user && user.role !== 'clinic' && (
+                <button className={tab === 'requests' ? 'active' : ''} onClick={() => navigate('requests')}>
+                  Requests{myRequests.length > 0 ? ` (${myRequests.length})` : ''}
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button className={tab === 'home' ? 'active' : ''} onClick={() => navigate('home')}>Overview</button>
+            </>
           )}
-          {user && user.role !== 'clinic' && (
-            <button className={tab === 'requests' ? 'active' : ''} onClick={() => navigate('requests')}>
-              Requests{myRequests.length > 0 ? ` (${myRequests.length})` : ''}
-            </button>
-          )}
-          <button className={tab === 'admin' ? 'active' : ''} onClick={() => navigate('admin')}>Admin</button>
         </nav>
 
         <div className="topbar-actions">
           {user ? (
-            <button
-              className="btn-ghost btn-sm"
-              onClick={() => {
-                saveUser(null);
-                setMyClinic(null);
-                setMyRequests([]);
-                navigate('home');
-                notify('Logged out.');
-              }}
-            >
-              <IconLogOut size={14} />
-              <span className="hide-xs">{user.full_name.split(' ')[0]}</span>
-            </button>
+            <div className="account-menu">
+              <button
+                className="account-trigger btn-sm"
+                onClick={() => setShowAccountMenu((v) => !v)}
+              >
+                <IconUser size={14} />
+                <span className="hide-xs">{user.full_name.split(' ')[0]} ▾</span>
+              </button>
+              {showAccountMenu && (
+                <div className="account-dropdown">
+                  <button onClick={() => { navigate(user.role === 'clinic' ? 'my_clinic' : 'requests'); setShowAccountMenu(false); }}>
+                    {user.role === 'clinic' ? 'My Clinic' : 'My Requests'}
+                  </button>
+                  <button onClick={() => { navigate('admin'); setShowAccountMenu(false); }}>
+                    Admin Console
+                  </button>
+                  <hr className="dropdown-sep" />
+                  <button
+                    className="danger-text"
+                    onClick={() => {
+                      setShowAccountMenu(false);
+                      saveUser(null);
+                      setMyClinic(null);
+                      setMyRequests([]);
+                      navigate('home');
+                      notify('Logged out.');
+                    }}
+                  >
+                    <IconLogOut size={13} /> Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
           ) : (
             <button
               className="btn-primary btn-sm"
@@ -528,7 +550,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 setShowAuthModal(true);
               }}
             >
-              Sign In
+              Sign In / Register
             </button>
           )}
         </div>
@@ -541,7 +563,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           </div>
         )}
 
-        {tab === 'home' && (
+        {(!user && tab !== 'admin' ? true : tab === 'home') && (
           <HomeView
             user={user}
             stats={stats}
@@ -552,7 +574,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           />
         )}
 
-        {tab === 'cohorts' && (
+        {user && tab === 'cohorts' && (
           <CohortsView
             user={user}
             listings={listings}
@@ -568,7 +590,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           />
         )}
 
-        {tab === 'jobs' && (
+        {user && tab === 'jobs' && (
           <JobsView
             user={user}
             listings={listings}
@@ -585,7 +607,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           />
         )}
 
-        {tab === 'clinics' && (
+        {user && tab === 'clinics' && (
           <ClinicsView
             clinics={clinics}
             listings={listings}
@@ -603,11 +625,11 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           />
         )}
 
-        {tab === 'tools' && (
+        {user && tab === 'tools' && (
           <ToolsView user={user} initialSubTab={toolsSubTab} v2Ready={v2Ready} notify={notify} />
         )}
 
-        {tab === 'learn' && (
+        {user && tab === 'learn' && (
           <LearnView
             user={user}
             initialSubTab={learnSubTab}
@@ -620,7 +642,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           />
         )}
 
-        {tab === 'market' && (
+        {user && tab === 'market' && (
           <MarketView
             user={user}
             items={marketItems}

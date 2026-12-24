@@ -1214,3 +1214,96 @@ th { background: #f8fafc; color: #475569; font-weight: 700; font-size: 0.74rem; 
   .modal-card { max-width: none; box-shadow: none; padding: 0; max-height: none; overflow: visible; }
   .printable-area { border: none; padding: 0; }
 }
+
+
+/* === V3 Design Polish & Account Menu === */
+body {
+  background: radial-gradient(circle at top right, #e6f4ef 0%, #f4f7f6 42%) !important;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+h1, h2, h3, h4, .brand-name {
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.topbar {
+  background: rgba(255, 255, 255, 0.88) !important;
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid #d5e2dc !important;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #064e3b 0%, #059669 100%) !important;
+  border: none !important;
+  box-shadow: 0 6px 16px -6px rgba(6, 78, 59, 0.35);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -6px rgba(6, 78, 59, 0.42);
+}
+
+.account-menu {
+  position: relative;
+}
+
+.account-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #e6f4ef;
+  color: #064e3b;
+  border: 1px solid #b7e0d2;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.account-dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  min-width: 190px;
+  background: #ffffff;
+  border: 1px solid #dce5e1;
+  border-radius: 12px;
+  box-shadow: 0 16px 36px -10px rgba(15, 31, 26, 0.18);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 60;
+}
+
+.account-dropdown button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #0f1f1a;
+  cursor: pointer;
+}
+
+.account-dropdown button:hover {
+  background: #e6f4ef;
+}
+
+.account-dropdown .danger-text {
+  color: #b91c1c;
+}
+
+.dropdown-sep {
+  border: 0;
+  border-top: 1px solid #e5ece9;
+  margin: 4px 0;
+}
