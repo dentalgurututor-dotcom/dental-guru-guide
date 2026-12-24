@@ -183,7 +183,7 @@ export default function AdminView({ v2Ready, showSamples, onToggleSamples, onPub
       {subTab === 'bookings' && (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Candidate</th><th>Opportunity</th><th>Fee</th><th>Status</th><th>WhatsApp</th></tr></thead>
+            <thead><tr><th>Candidate</th><th>Opportunity</th><th>Fee / UTR</th><th>Status</th><th>WhatsApp</th></tr></thead>
             <tbody>
               {bookings.map((b) => {
                 const wa = buildWhatsAppUrl(
@@ -194,7 +194,7 @@ export default function AdminView({ v2Ready, showSamples, onToggleSamples, onPub
                   <tr key={b.id}>
                     <td><strong>{b.profiles?.full_name}</strong><div className="muted small">{b.profiles?.role} · {b.profiles?.phone}</div></td>
                     <td>{b.listings?.title}<div className="muted small">{b.listings?.clinics?.clinic_name}</div></td>
-                    <td>{formatINR(b.listings?.student_fee)}</td>
+                    <td>{formatINR(b.listings?.student_fee)}{b.payment_ref && <div className="muted small">UTR: {b.payment_ref}</div>}</td>
                     <td>
                       <select value={b.status} onChange={(e) => updateBookingStatus(b.id, e.target.value)}>
                         <option value="pending">Pending</option>

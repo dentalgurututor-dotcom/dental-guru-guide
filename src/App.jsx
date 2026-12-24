@@ -106,6 +106,13 @@ export default function App() {
   // Booking & Clinic & Requests
   const [activeListing, setActiveListing] = useState(null);
   const [bookingNote, setBookingNote] = useState('');
+  const [paymentRef, setPaymentRef] = useState('');
+  const [reviewTarget, setReviewTarget] = useState(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewText, setReviewText] = useState('');
+  const [certTarget, setCertTarget] = useState(null);
+  const [reviewsByListing, setReviewsByListing] = useState({});
+  const [myClinicRoster, setMyClinicRoster] = useState([]);
   const [submittingBooking, setSubmittingBooking] = useState(false);
   const [myClinic, setMyClinic] = useState(null);
   const [myRequests, setMyRequests] = useState([]);
@@ -158,6 +165,13 @@ export default function App() {
     if (isSupabaseConfigured) {
       loadPublicData();
     }
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('cohort')) {
+        setGeoQuery('');
+        setTab('cohorts');
+      }
+    } catch {}
   }, []);
 
   useEffect(() => {
@@ -244,16 +258,25 @@ export default function App() {
       // Only count seats that are paid / confirmed / completed (backend verified)
       const fb = await supabase
         .from('bookings_applications')
-        .select('listing_id, status')
+        .select('listing_id, status, review_rating, review_text')
         .in('status', ['paid', 'confirmed', 'completed']);
       if (!fb.error && fb.data) {
         const map = {};
+        const revMap = {};
         fb.data.forEach((r) => {
           map[r.listing_id] = (map[r.listing_id] || 0) + 1;
+          if (r.review_rating) {
+            if (!revMap[r.listing_id]) revMap[r.listing_id] = { sum: 0, count: 0, items: [] };
+            revMap[r.listing_id].sum += Number(r.review_rating);
+            revMap[r.listing_id].count += 1;
+            if (r.review_text) revMap[r.listing_id].items.push(r.review_text);
+          }
         });
         setSeatCounts(map);
+        setReviewsByListing(revMap);
       } else {
         setSeatCounts({});
+        setReviewsByListing({});
       }
 
       await Promise.all([loadV2Data(), loadConsultants()]);
@@ -266,16 +289,72 @@ export default function App() {
 
   async function fetchMyClinic(ownerId) {
     const { data } = await supabase.from('clinics').select('*').eq('owner_id', ownerId).maybeSingle();
-    if (data) setMyClinic(data);
+    if (data) {
+      setMyClinic(data);
+      fetchMyClinicRoster(data.id);
+    }
   }
 
   async function fetchMyRequests(candidateId) {
     const { data, error } = await supabase
       .from('bookings_applications')
-      .select('id, status, note, created_at, listings(id, title, listing_type, student_fee, schedule_dates, clinics(clinic_name, area, pincode))')
+      .select('id, status, note, payment_ref, review_rating, review_text, cancellation_reason, created_at, listings(id, title, listing_type, student_fee, schedule_dates, clinics(clinic_name, area, pincode))')
       .eq('candidate_id', candidateId)
       .order('created_at', { ascending: false });
     if (!error && data) setMyRequests(data);
+  }
+
+  
+  async function fetchMyClinicRoster(clinicId) {
+    if (!clinicId || !supabase) return;
+    const { data, error } = await supabase
+      .from('bookings_applications')
+      .select('id, status, payment_ref, note, created_at, listings!inner(id, title, clinic_id, schedule_dates), profiles(full_name, phone, role, reg_number)')
+      .eq('listings.clinic_id', clinicId)
+      .in('status', ['paid', 'completed'])
+      .order('created_at', { ascending: false });
+    if (!error && data) setMyClinicRoster(data);
+  }
+
+  async function cancelMyBooking(bookingId) {
+    const reason = window.prompt('Optional cancellation reason:') ?? null;
+    if (reason === null) return;
+    const { error } = await supabase
+      .from('bookings_applications')
+      .update({
+        status: 'cancelled',
+        cancelled_at: new Date().toISOString(),
+        cancellation_reason: reason.trim() || null,
+      })
+      .eq('id', bookingId);
+    if (error) {
+      notify(`Could not cancel: ${error.message}`, 'error');
+      return;
+    }
+    notify('Booking cancelled. Seat is freed automatically.');
+    await Promise.all([loadPublicData(), fetchMyRequests(user.id)]);
+  }
+
+  async function submitReview(e) {
+    e.preventDefault();
+    if (!reviewTarget) return;
+    const { error } = await supabase
+      .from('bookings_applications')
+      .update({
+        review_rating: Number(reviewRating) || 5,
+        review_text: reviewText.trim() || null,
+        reviewed_at: new Date().toISOString(),
+      })
+      .eq('id', reviewTarget.id);
+    if (error) {
+      notify(`Could not save review: ${error.message}`, 'error');
+      return;
+    }
+    setReviewTarget(null);
+    setReviewText('');
+    setReviewRating(5);
+    notify('Thanks for rating your batch!');
+    await Promise.all([loadPublicData(), fetchMyRequests(user.id)]);
   }
 
   async function handleLogin(e) {
@@ -380,6 +459,7 @@ export default function App() {
       return;
     }
     setBookingNote('');
+    setPaymentRef('');
     setActiveListing(item);
   }
 
@@ -407,12 +487,13 @@ export default function App() {
           listing_id: activeListing.id,
           candidate_id: user.id,
           status: 'pending',
+          payment_ref: paymentRef.trim() || null,
           note: bookingNote.trim() || null,
         },
       ]);
       if (error) throw error;
 
-      const summary = `Hi! I requested "${activeListing.title}" at ${activeListing.clinics?.clinic_name} (${activeListing.clinics?.area}) via ${APP_NAME}. Name: ${user.full_name}, Role: ${ROLE_LABELS[user.role]}, Phone: ${user.phone}.${bookingNote.trim() ? ` Note: ${bookingNote.trim()}` : ''}`;
+      const summary = `Hi! I requested "${activeListing.title}" at ${activeListing.clinics?.clinic_name} (${activeListing.clinics?.area}) via ${APP_NAME}. Name: ${user.full_name}, Role: ${ROLE_LABELS[user.role]}, Phone: ${user.phone}.${paymentRef.trim() ? ` UTR: ${paymentRef.trim()}.` : ''}${bookingNote.trim() ? ` Note: ${bookingNote.trim()}` : ''}`;
 
       setActiveListing(null);
       notify('Request submitted! Opening WhatsApp to confirm quickly.');
@@ -587,6 +668,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             onRefresh={loadPublicData}
             onApply={startApplyFlow}
             onHostCohort={() => (user?.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+            reviewsByListing={reviewsByListing}
+            notify={notify}
           />
         )}
 
@@ -658,6 +741,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
           <MyClinicView
             user={user}
             myClinic={myClinic}
+            roster={myClinicRoster}
+            onRefreshRoster={() => myClinic && fetchMyClinicRoster(myClinic.id)}
             onClinicSaved={(data) => {
               setMyClinic(data);
               loadPublicData();
@@ -678,15 +763,34 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             ) : (
               <div className="table-wrap" style={{ marginTop: 12 }}>
                 <table>
-                  <thead><tr><th>Opportunity</th><th>Clinic</th><th>Fee</th><th>Status</th><th>Note</th></tr></thead>
+                  <thead><tr><th>Opportunity</th><th>Clinic</th><th>Fee / UTR</th><th>Status</th><th>Actions</th></tr></thead>
                   <tbody>
                     {myRequests.map((r) => (
                       <tr key={r.id}>
                         <td><strong>{r.listings?.title}</strong><div className="muted small">{r.listings?.schedule_dates || 'Schedule TBA'}</div></td>
                         <td>{r.listings?.clinics?.clinic_name} ({r.listings?.clinics?.area})</td>
-                        <td>{r.listings?.student_fee > 0 ? formatINR(r.listings.student_fee) : 'Free'}</td>
+                        <td>
+                          {r.listings?.student_fee > 0 ? formatINR(r.listings.student_fee) : 'Free'}
+                          {r.payment_ref && <div className="muted small">UTR: {r.payment_ref}</div>}
+                        </td>
                         <td><span className={`status-pill status-${r.status}`}>{r.status}</span></td>
-                        <td className="muted small">{r.note || '—'}</td>
+                        <td>
+                          <div className="btn-group">
+                            {(r.status === 'pending' || r.status === 'approved' || r.status === 'paid') && (
+                              <button className="btn-pending" onClick={() => cancelMyBooking(r.id)}>Cancel</button>
+                            )}
+                            {r.status === 'completed' && (
+                              <>
+                                <button className="btn-verified" onClick={() => setCertTarget(r)}>Certificate</button>
+                                {!r.review_rating && (
+                                  <button className="btn-ghost btn-sm" onClick={() => { setReviewTarget(r); setReviewRating(5); setReviewText(''); }}>
+                                    Rate Batch
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -862,6 +966,13 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
               </p>
             )}
             <form onSubmit={confirmBooking} className="form-stack">
+              {activeListing.student_fee > 0 && (
+                <input
+                  placeholder="UPI UTR / Payment Ref ID (paste after paying via UPI)"
+                  value={paymentRef}
+                  onChange={(e) => setPaymentRef(e.target.value)}
+                />
+              )}
               <textarea
                 rows="3"
                 placeholder="Optional note (preferred timings, experience, cases you want to observe)..."
@@ -876,6 +987,68 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                   ? 'After submitting, WhatsApp opens with your pre-filled confirmation message.'
                   : 'Request is logged in Admin and copied to clipboard for WhatsApp follow-up.'}
               </p>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Verified Completion Certificate Modal */}
+      {certTarget && (
+        <div className="modal-backdrop" onClick={() => setCertTarget(null)}>
+          <div className="modal-card modal-wide print-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head no-print">
+              <h2>Verified Completion Certificate</h2>
+              <button className="icon-close" onClick={() => setCertTarget(null)}><IconX size={18} /></button>
+            </div>
+            <div className="printable-area cert-doc">
+              <div className="cert-border">
+                <span className="doc-kicker">{APP_NAME}</span>
+                <h3>Certificate of Clinical Observership</h3>
+                <p className="cert-sub">This certifies that</p>
+                <div className="cert-name">{user?.full_name}</div>
+                <p className="cert-body">
+                  has completed <strong>{certTarget.listings?.title}</strong> at{' '}
+                  <strong>{certTarget.listings?.clinics?.clinic_name}</strong> ({certTarget.listings?.clinics?.area})
+                  {certTarget.listings?.schedule_dates ? ` on ${certTarget.listings.schedule_dates}` : ''}.
+                </p>
+                <div className="doc-sign-row" style={{ marginTop: 32 }}>
+                  <div>Mentor Dentist &amp; Seal<br />_______________________</div>
+                  <div>Program Coordinator<br />{APP_NAME}</div>
+                </div>
+              </div>
+            </div>
+            <div className="modal-actions no-print">
+              <button className="btn-primary" onClick={() => window.print()}>Print / Save PDF</button>
+              <button className="btn-ghost" onClick={() => setCertTarget(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Post-Cohort Review Modal */}
+      {reviewTarget && (
+        <div className="modal-backdrop" onClick={() => setReviewTarget(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Rate Your Batch</h2>
+              <button className="icon-close" onClick={() => setReviewTarget(null)}><IconX size={18} /></button>
+            </div>
+            <p className="muted">{reviewTarget.listings?.title} at {reviewTarget.listings?.clinics?.clinic_name}</p>
+            <form onSubmit={submitReview} className="form-stack">
+              <select value={reviewRating} onChange={(e) => setReviewRating(Number(e.target.value))}>
+                <option value={5}>5 ★ — Excellent</option>
+                <option value={4}>4 ★ — Very Good</option>
+                <option value={3}>3 ★ — Good</option>
+                <option value={2}>2 ★ — Fair</option>
+                <option value={1}>1 ★ — Poor</option>
+              </select>
+              <textarea
+                rows="3"
+                placeholder="1-line takeaway for future observers..."
+                value={reviewText}
+                onChange={(e) => setReviewText(e.target.value)}
+              />
+              <button type="submit" className="btn-primary btn-block">Submit Review</button>
             </form>
           </div>
         </div>

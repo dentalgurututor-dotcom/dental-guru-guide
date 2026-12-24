@@ -3,7 +3,7 @@ import { supabase } from '../supabaseClient';
 import { EQUIPMENT_OPTIONS, PACKAGE_PRESETS, normalizePhone } from '../config';
 import { IconCheckCircle, IconPlus } from './Icons';
 
-export default function MyClinicView({ user, myClinic, onClinicSaved, onListingCreated, notify }) {
+export default function MyClinicView({ user, myClinic, roster = [], onRefreshRoster, onClinicSaved, onListingCreated, notify }) {
   const [clinicName, setClinicName] = useState('');
   const [clinicAddress, setClinicAddress] = useState('');
   const [clinicMapsUrl, setClinicMapsUrl] = useState('');
@@ -203,6 +203,34 @@ export default function MyClinicView({ user, myClinic, onClinicSaved, onListingC
               <IconPlus size={15} /> Publish Now
             </button>
           </form>
+
+          <div className="publish-box form-stack">
+            <div className="panel-head-inline">
+              <h3>Confirmed Attendee Roster ({roster.length})</h3>
+              {onRefreshRoster && (
+                <button type="button" className="btn-ghost btn-sm" onClick={onRefreshRoster}>Refresh</button>
+              )}
+            </div>
+            {roster.length === 0 ? (
+              <p className="muted small">No payment-verified attendees yet. Attendees appear here automatically once Admin marks them Paid or Completed.</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Attendee</th><th>Role / Reg</th><th>Batch</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {roster.map((r) => (
+                      <tr key={r.id}>
+                        <td><strong>{r.profiles?.full_name}</strong><div className="muted small">{r.profiles?.phone}</div></td>
+                        <td>{r.profiles?.role}<div className="muted small">{r.profiles?.reg_number || '—'}</div></td>
+                        <td>{r.listings?.title}<div className="muted small">{r.listings?.schedule_dates || 'TBA'}</div></td>
+                        <td><span className={`status-pill status-${r.status}`}>{r.status}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

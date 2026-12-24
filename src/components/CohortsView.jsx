@@ -31,6 +31,8 @@ export default function CohortsView({
   onRefresh,
   onApply,
   onHostCohort,
+  reviewsByListing = {},
+  notify,
 }) {
   const [selectedTag, setSelectedTag] = useState('');
   const [formatFilter, setFormatFilter] = useState('all');
@@ -226,13 +228,34 @@ export default function CohortsView({
                   </div>
                 </div>
 
-                <button
-                  className="btn-primary btn-block"
-                  disabled={left === 0 || item.isDemo}
-                  onClick={() => onApply(item)}
-                >
-                  {item.isDemo ? 'Sample Card — Live Soon' : left === 0 ? 'Waitlist Full' : `Reserve Seat · ${formatINR(item.student_fee)}`}
-                </button>
+                {!item.isDemo && reviewsByListing[item.id] && (
+                  <div className="muted small">
+                    <strong>{(reviewsByListing[item.id].sum / reviewsByListing[item.id].count).toFixed(1)} ★</strong> ({reviewsByListing[item.id].count} review{reviewsByListing[item.id].count === 1 ? '' : 's'})
+                  </div>
+                )}
+
+                <div className="card-footer-row">
+                  <button
+                    className="btn-primary btn-block"
+                    disabled={left === 0 || item.isDemo}
+                    onClick={() => onApply(item)}
+                  >
+                    {item.isDemo ? 'Sample Card — Live Soon' : left === 0 ? 'Waitlist Full' : `Reserve Seat · ${formatINR(item.student_fee)}`}
+                  </button>
+                  {!item.isDemo && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={() => {
+                        const url = `${window.location.origin}/?cohort=${item.id}`;
+                        if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
+                        if (notify) notify('Share link copied!');
+                      }}
+                    >
+                      Share
+                    </button>
+                  )}
+                </div>
               </article>
             );
           })
