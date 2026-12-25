@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDebounce } from '../utils/useDebounce';
+import { PaginationBar, SkeletonCardGrid } from './UiPrimitives';
 import {
   APP_NAME,
   COHORT_TYPES,
@@ -38,6 +40,9 @@ export default function CohortsView({
   const [certName, setCertName] = useState(user?.full_name || '');
   const [certClinic, setCertClinic] = useState('');
   const [certDates, setCertDates] = useState('');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 9;
+  const debouncedQuery = useDebounce(geoQuery, 300);
 
   const liveCohorts = useMemo(
     () => listings.filter((l) => COHORT_TYPES.includes(l.listing_type)),
@@ -48,7 +53,7 @@ export default function CohortsView({
   const usingSamples = liveCohorts.length === 0 && showSamples;
 
   const filtered = useMemo(() => {
-    const q = geoQuery.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     return sourceList.filter((item) => {
       if (user?.role === 'student_intern' && item.listing_type === 'mentorship') return false;
       if (formatFilter !== 'all' && item.listing_type !== formatFilter) return false;
@@ -69,7 +74,10 @@ export default function CohortsView({
       }
       return true;
     });
-  }, [sourceList, user, formatFilter, selectedTag, geoQuery]);
+  }, [sourceList, user, formatFilter, selectedTag, debouncedQuery]);
+
+  useEffect(() => { setPage(1); }, [debouncedQuery, formatFilter, selectedTag]);
+  const paged = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
 
   return (
     <div className="section-stack">
@@ -163,6 +171,9 @@ export default function CohortsView({
         </div>
       )}
 
+      {loading && liveCohorts.length === 0 ? (
+        <SkeletonCardGrid count={4} />
+      ) : (
       <div className="card-grid">
         {filtered.length === 0 ? (
           <div className="empty-card">
@@ -172,7 +183,7 @@ export default function CohortsView({
             <button className="btn-primary" onClick={onHostCohort}>Host a Cohort Batch</button>
           </div>
         ) : (
-          filtered.map((item) => {
+          paged.map((item) => {
             const maxSeats = item.max_seats || 4;
             const taken = item.isDemo ? item.taken_demo || 0 : seatCounts[item.id] || 0;
             const left = Math.max(0, maxSeats - taken);
@@ -238,6 +249,8 @@ export default function CohortsView({
           })
         )}
       </div>
+      )}
+      <PaginationBar page={page} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
 
       {/* Printable Logbook / Certificate Modal */}
       {printMode && (

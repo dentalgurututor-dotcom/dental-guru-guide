@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { checkRateLimit, createIdempotencyKey, isMissingColumnError } from '../utils/appUtils';
 import { supabase } from '../supabaseClient';
 import {
   APP_NAME,
@@ -142,26 +143,35 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
       notify('Run supabase_migration_v3_monetization.sql in Supabase SQL Editor first to log quote requests.', 'error');
       return;
     }
+    const rl = checkRateLimit('lab_quote', 4, 60000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before sending another quote request.`, 'error');
+      return;
+    }
     setSubmittingLab(true);
     const cleanPhone = normalizePhone(labPhone);
-    const { error } = await supabase.from('monetization_requests').insert([
-      {
-        request_type: 'lab_quote',
-        profile_id: user?.id || null,
-        name: labName.trim(),
-        clinic_name: labClinic.trim() || null,
-        phone: cleanPhone,
-        area: labArea.trim() || null,
-        plan_code: 'lab_zirconia',
-        amount: 0,
-        details: {
-          current_zirconia_lab_fee: Number(labOverrides.zirconia ?? 2200),
-          monthly_volume: labVolume,
-          work_types: labWorks,
-        },
-        status: 'pending',
+    const labRow = {
+      request_type: 'lab_quote',
+      profile_id: user?.id || null,
+      name: labName.trim(),
+      clinic_name: labClinic.trim() || null,
+      phone: cleanPhone,
+      area: labArea.trim() || null,
+      plan_code: 'lab_zirconia',
+      amount: 0,
+      idempotency_key: createIdempotencyKey(),
+      details: {
+        current_zirconia_lab_fee: Number(labOverrides.zirconia ?? 2200),
+        monthly_volume: labVolume,
+        work_types: labWorks,
       },
-    ]);
+      status: 'pending',
+    };
+    let { error } = await supabase.from('monetization_requests').insert([labRow]);
+    if (error && isMissingColumnError(error, 'idempotency_key')) {
+      const { idempotency_key, ...legacyLab } = labRow;
+      ({ error } = await supabase.from('monetization_requests').insert([legacyLab]));
+    }
     setSubmittingLab(false);
     if (error) {
       notify(`Quote error: ${error.message}`, 'error');
@@ -252,6 +262,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
   }
 
   async function toggleCheck(item) {
+    const prevMap = doneMap;
     const nextVal = !doneMap[item.key];
     const nextMap = { ...doneMap, [item.key]: nextVal };
     setDoneMap(nextMap);
@@ -276,7 +287,9 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
       );
       setSavingItem('');
       if (error && !isMissingTableError(error)) {
-        notify(`Saved locally (sync notice: ${error.message})`, 'error');
+        setDoneMap(prevMap);
+        saveLocalMap(prevMap);
+        notify(`Could not sync change — reverted (${error.message})`, 'error');
       }
     }
   }
@@ -418,26 +431,39 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
       notify('Run supabase_migration_v3_monetization.sql in Supabase SQL Editor first.', 'error');
       return;
     }
+    const rl = checkRateLimit('survival_pack', 3, 60000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before retrying.`, 'error');
+      return;
+    }
     setSubmittingPack(true);
     const cleanPhone = normalizePhone(packPhone);
-    const { data, error } = await supabase
+    const packRow = {
+      request_type: 'survival_pack',
+      profile_id: user?.id || null,
+      name: packName.trim(),
+      clinic_name: packClinic.trim() || null,
+      phone: cleanPhone,
+      area: user?.area || null,
+      plan_code: SURVIVAL_PACK_CONFIG.planCode,
+      amount: SURVIVAL_PACK_CONFIG.price,
+      idempotency_key: createIdempotencyKey(),
+      details: { pack: 'clinic_survival_pack_v1' },
+      status: 'pending',
+    };
+    let { data, error } = await supabase
       .from('monetization_requests')
-      .insert([
-        {
-          request_type: 'survival_pack',
-          profile_id: user?.id || null,
-          name: packName.trim(),
-          clinic_name: packClinic.trim() || null,
-          phone: cleanPhone,
-          area: user?.area || null,
-          plan_code: SURVIVAL_PACK_CONFIG.planCode,
-          amount: SURVIVAL_PACK_CONFIG.price,
-          details: { pack: 'clinic_survival_pack_v1' },
-          status: 'pending',
-        },
-      ])
+      .insert([packRow])
       .select('id, name, clinic_name, phone, status, amount, created_at')
       .single();
+    if (error && isMissingColumnError(error, 'idempotency_key')) {
+      const { idempotency_key, ...legacyPack } = packRow;
+      ({ data, error } = await supabase
+        .from('monetization_requests')
+        .insert([legacyPack])
+        .select('id, name, clinic_name, phone, status, amount, created_at')
+        .single());
+    }
     setSubmittingPack(false);
 
     if (error) {

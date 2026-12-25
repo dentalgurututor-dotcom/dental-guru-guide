@@ -15,9 +15,12 @@ import {
   hashPassword,
   isMissingTableError,
   isValidIndianMobile,
+  needsHashUpgrade,
   normalizePhone,
   verifyPassword,
 } from './config';
+import { CircuitBreaker, TTLCache, checkRateLimit, createIdempotencyKey, isMissingColumnError } from './utils/appUtils';
+import { logEvent } from './utils/logger';
 import {
   IconAward,
   IconBrain,
@@ -48,6 +51,8 @@ import MyClinicView from './components/MyClinicView';
 import AdminView from './components/AdminView';
 
 const STORAGE_KEY = 'dental_guru_guide_session_v3';
+const publicCache = new TTLCache(30000, 20);
+const dbCircuit = new CircuitBreaker({ failureThreshold: 3, resetTimeoutMs: 20000 });
 const SAMPLES_KEY = 'dgg_show_samples_v2';
 
 export default function App() {
@@ -97,6 +102,7 @@ export default function App() {
   const [monetizationReady, setMonetizationReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [dbError, setDbError] = useState('');
+  const [circuitBanner, setCircuitBanner] = useState(null);
   const [geoQuery, setGeoQuery] = useState('');
 
   const [phone, setPhone] = useState('');
@@ -263,9 +269,25 @@ export default function App() {
     if (!fb.error) setConsultants(fb.data || []);
   }
 
-  async function loadPublicData() {
+  async function loadPublicData(forceFresh = false) {
+    if (!forceFresh) {
+      const cached = publicCache.get('public_snapshot');
+      if (cached) {
+        setListings(cached.listings);
+        setClinics(cached.clinics);
+        setSeatCounts(cached.seatCounts);
+        return;
+      }
+    }
+    if (!dbCircuit.canAttempt()) {
+      const st = dbCircuit.getStatus();
+      setCircuitBanner(`Database temporarily paused/slow — pausing retries for ${st.retryInSec}s.`);
+      return;
+    }
+
     setLoading(true);
     setDbError('');
+    setCircuitBanner(null);
     try {
       const [listRes, clinicRes, countRes] = await Promise.all([
         supabase
@@ -286,31 +308,39 @@ export default function App() {
       if (listRes.error) throw listRes.error;
       if (clinicRes.error) throw clinicRes.error;
 
-      setListings(listRes.data || []);
-      setClinics(clinicRes.data || []);
-
+      let nextSeatMap = {};
       if (!countRes.error && Array.isArray(countRes.data)) {
-        const map = {};
         countRes.data.forEach((r) => {
-          map[r.listing_id] = Number(r.taken_count || 0);
+          nextSeatMap[r.listing_id] = Number(r.taken_count || 0);
         });
-        setSeatCounts(map);
       } else {
         const fb = await supabase
           .from('bookings_applications')
           .select('listing_id, status')
           .in('status', ['approved', 'paid', 'completed']);
         if (!fb.error && fb.data) {
-          const map = {};
           fb.data.forEach((r) => {
-            map[r.listing_id] = (map[r.listing_id] || 0) + 1;
+            nextSeatMap[r.listing_id] = (nextSeatMap[r.listing_id] || 0) + 1;
           });
-          setSeatCounts(map);
         }
       }
 
+      const nextListings = listRes.data || [];
+      const nextClinics = clinicRes.data || [];
+      setListings(nextListings);
+      setClinics(nextClinics);
+      setSeatCounts(nextSeatMap);
+      publicCache.set('public_snapshot', { listings: nextListings, clinics: nextClinics, seatCounts: nextSeatMap });
+      dbCircuit.recordSuccess();
+
       await Promise.all([loadV2Data(), loadConsultants(), loadMonetizationStatus()]);
     } catch (err) {
+      dbCircuit.recordFailure();
+      const st = dbCircuit.getStatus();
+      logEvent('error', 'app.load_public_failed', { error: err?.message, circuit: st.state });
+      if (st.state === 'OPEN') {
+        setCircuitBanner(`Database temporarily unreachable — retrying safely after ${st.retryInSec}s.`);
+      }
       setDbError(err?.message || 'Could not reach Supabase. Check SQL schema and environment variables.');
     } finally {
       setLoading(false);
@@ -333,16 +363,20 @@ export default function App() {
 
   async function cancelBookingRequest(bookingId) {
     if (!window.confirm('Cancel this request?')) return;
+    const prevReqs = myRequests;
+    setMyRequests((list) => list.map((r) => (r.id === bookingId ? { ...r, status: 'cancelled' } : r)));
     const { error } = await supabase
       .from('bookings_applications')
       .update({ status: 'cancelled' })
       .eq('id', bookingId);
     if (error) {
+      setMyRequests(prevReqs);
       notify(`Could not cancel: ${error.message}`, 'error');
       return;
     }
+    publicCache.invalidate('public_snapshot');
     notify('Request cancelled.');
-    await Promise.all([loadPublicData(), fetchMyRequests(user.id)]);
+    await Promise.all([loadPublicData(true), fetchMyRequests(user.id)]);
   }
 
   function finishAuthRedirect(profile) {
@@ -381,6 +415,11 @@ export default function App() {
 
   async function handleLogin(e) {
     e.preventDefault();
+    const rl = checkRateLimit('login', 5, 60000);
+    if (!rl.allowed) {
+      notify(`Too many login attempts. Wait ${rl.retryAfterSec}s.`, 'error');
+      return;
+    }
     const cleaned = normalizePhone(phone);
     if (!isValidIndianMobile(cleaned)) {
       notify('Enter a valid 10-digit Indian mobile number.', 'error');
@@ -398,8 +437,13 @@ export default function App() {
     }
     const ok = await verifyPassword(password, data.password_hash);
     if (!ok) {
+      logEvent('warn', 'auth.login_failed', { phone: cleaned });
       notify('Incorrect password. Please try again.', 'error');
       return;
+    }
+    if (needsHashUpgrade(data.password_hash)) {
+      const upgraded = await hashPassword(password);
+      supabase.from('profiles').update({ password_hash: upgraded }).eq('id', data.id).then(() => {});
     }
     if (!data.email) {
       setLegacyUserNeedingEmail(data);
@@ -434,6 +478,11 @@ export default function App() {
 
   async function handleRegister(e) {
     e.preventDefault();
+    const rl = checkRateLimit('register', 4, 60000);
+    if (!rl.allowed) {
+      notify(`Too many signup attempts. Wait ${rl.retryAfterSec}s.`, 'error');
+      return;
+    }
     if (!agreedDisclaimer) {
       notify('Please accept the scope disclaimer.', 'error');
       return;
@@ -512,6 +561,11 @@ export default function App() {
   async function handleSendEmailOtp(e) {
     e.preventDefault();
     if (!otpEmail.trim()) return;
+    const rl = checkRateLimit('email_otp', 1, 60000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before requesting another OTP.`, 'error');
+      return;
+    }
     setOtpBusy(true);
     const { error } = await supabase.auth.signInWithOtp({ email: otpEmail.trim() });
     setOtpBusy(false);
@@ -576,6 +630,11 @@ export default function App() {
     const cleanEmail = forgotEmail.trim().toLowerCase();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       notify('Enter a valid recovery email address.', 'error');
+      return;
+    }
+    const rl = checkRateLimit('forgot_otp', 1, 60000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before requesting another recovery OTP.`, 'error');
       return;
     }
     setForgotBusy(true);
@@ -711,21 +770,31 @@ export default function App() {
         return;
       }
 
-      const { error } = await supabase.from('bookings_applications').insert([
-        {
-          listing_id: activeListing.id,
-          candidate_id: user.id,
-          status: 'pending',
-          note: bookingNote.trim() || null,
-        },
-      ]);
+      const rl = checkRateLimit('booking', 5, 60000);
+      if (!rl.allowed) {
+        notify(`Too many requests. Wait ${rl.retryAfterSec}s.`, 'error');
+        return;
+      }
+      const bkRow = {
+        listing_id: activeListing.id,
+        candidate_id: user.id,
+        status: 'pending',
+        note: bookingNote.trim() || null,
+        idempotency_key: createIdempotencyKey(),
+      };
+      let { error } = await supabase.from('bookings_applications').insert([bkRow]);
+      if (error && isMissingColumnError(error, 'idempotency_key')) {
+        const { idempotency_key, ...legacyBk } = bkRow;
+        ({ error } = await supabase.from('bookings_applications').insert([legacyBk]));
+      }
       if (error) throw error;
+      publicCache.invalidate('public_snapshot');
 
       const summary = `Hi! I requested "${activeListing.title}" at ${activeListing.clinics?.clinic_name} (${activeListing.clinics?.area}) via ${APP_NAME}. Name: ${user.full_name}, Role: ${ROLE_LABELS[user.role]}, Phone: ${user.phone}.${bookingNote.trim() ? ` Note: ${bookingNote.trim()}` : ''}`;
 
       setActiveListing(null);
       notify('Request submitted! Seat is reserved once UPI payment is approved.');
-      await Promise.all([loadPublicData(), fetchMyRequests(user.id)]);
+      await Promise.all([loadPublicData(true), fetchMyRequests(user.id)]);
 
       if (hasValidOrganizerWhatsApp()) {
         const waUrl = buildWhatsAppUrl(ORGANIZER_WHATSAPP, summary);
@@ -781,7 +850,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
 
       <header className="topbar no-print">
         <button className="brand-btn" onClick={() => navigate('home')}>
-          <img src="/icon.svg" alt={APP_NAME} className="brand-icon" />
+          <picture><source srcSet="/icon-192.webp" type="image/webp" /><img src="/icon-192.png" alt={APP_NAME} className="brand-icon" width="36" height="36" /></picture>
           <div className="brand-text">
             <div className="brand-row">
               <span className="brand-name">{APP_SHORT_NAME}</span>
@@ -858,19 +927,30 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
       </header>
 
       <main className="main-content">
+        {circuitBanner && (
+          <div className="banner banner-warn banner-flex no-print">
+            <span>{circuitBanner}</span>
+            <button className="btn-link" onClick={() => { dbCircuit.reset(); setCircuitBanner(null); loadPublicData(true); }}>Retry now</button>
+          </div>
+        )}
         {dbError && (
           <div className="banner banner-danger no-print">
             <strong>Database notice:</strong> {dbError}
           </div>
         )}
 
+        <div key={tab} className="page-transition">
         {tab === 'admin' ? (
           <AdminView
             v2Ready={v2Ready}
             monetizationReady={monetizationReady}
             showSamples={showSamples}
             onToggleSamples={toggleSamples}
-            onPublicRefresh={loadPublicData}
+            onPublicRefresh={() => { publicCache.invalidate('public_snapshot'); return loadPublicData(true); }}
+            circuitStatus={dbCircuit.getStatus()}
+            cacheSize={publicCache.size()}
+            onResetCircuit={() => { dbCircuit.reset(); setCircuitBanner(null); }}
+            onClearCache={() => publicCache.invalidate()}
             notify={notify}
           />
         ) : !user || tab === 'home' ? (
@@ -894,7 +974,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 onToggleSamples={toggleSamples}
                 geoQuery={geoQuery}
                 onGeoQuery={setGeoQuery}
-                onRefresh={loadPublicData}
+                onRefresh={() => loadPublicData(true)}
                 onApply={startApplyFlow}
                 onHostCohort={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
               />
@@ -910,7 +990,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 onToggleSamples={toggleSamples}
                 geoQuery={geoQuery}
                 onGeoQuery={setGeoQuery}
-                onRefresh={loadPublicData}
+                onRefresh={() => loadPublicData(true)}
                 onApply={startApplyFlow}
                 onJoinAsMds={() => openRoleSignup('mds')}
                 monetizationReady={monetizationReady}
@@ -928,7 +1008,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 onToggleSamples={toggleSamples}
                 geoQuery={geoQuery}
                 onGeoQuery={setGeoQuery}
-                onRefresh={loadPublicData}
+                onRefresh={() => loadPublicData(true)}
                 onJumpToSlots={(clinicName) => {
                   setGeoQuery(clinicName);
                   navigate('cohorts');
@@ -946,6 +1026,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 user={user}
                 initialSubTab={learnSubTab}
                 mentorQuestions={mentorQuestions}
+                loading={loading}
                 v2Ready={v2Ready}
                 monetizationReady={monetizationReady}
                 showSamples={showSamples}
@@ -959,6 +1040,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
               <MarketView
                 user={user}
                 items={marketItems}
+                loading={loading}
                 v2Ready={v2Ready}
                 monetizationReady={monetizationReady}
                 showSamples={showSamples}
@@ -976,10 +1058,10 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 monetizationReady={monetizationReady}
                 onClinicSaved={(data) => {
                   setMyClinic(data);
-                  loadPublicData();
+                  publicCache.invalidate('public_snapshot'); loadPublicData(true);
                 }}
                 onListingCreated={async (destTab) => {
-                  await loadPublicData();
+                  publicCache.invalidate('public_snapshot'); await loadPublicData(true);
                   navigate(destTab);
                 }}
                 notify={notify}
@@ -1023,6 +1105,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             )}
           </>
         )}
+        </div>
       </main>
 
       <footer className="site-footer no-print">

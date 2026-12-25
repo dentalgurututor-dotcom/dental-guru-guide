@@ -1,4 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDebounce } from '../utils/useDebounce';
+import { checkRateLimit, createIdempotencyKey, isMissingColumnError } from '../utils/appUtils';
+import { PaginationBar, SkeletonCardGrid } from './UiPrimitives';
 import { supabase } from '../supabaseClient';
 import {
   APP_NAME,
@@ -44,6 +47,10 @@ export default function JobsView({
   const [subTab, setSubTab] = useState('jobs');
   const [roleFilter, setRoleFilter] = useState('all');
   const [specFilter, setSpecFilter] = useState('');
+  const [jobsPage, setJobsPage] = useState(1);
+  const [mdsPage, setMdsPage] = useState(1);
+  const PAGE_SIZE = 9;
+  const debouncedQuery = useDebounce(geoQuery, 300);
 
   // Assisted Hiring Modal state
   const [showHireModal, setShowHireModal] = useState(false);
@@ -65,7 +72,7 @@ export default function JobsView({
   const jobsUsingSamples = liveJobs.length === 0 && showSamples;
 
   const filteredJobs = useMemo(() => {
-    const q = geoQuery.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     return jobsSource.filter((item) => {
       if (roleFilter !== 'all' && item.listing_type !== roleFilter) return false;
       if (q) {
@@ -78,13 +85,13 @@ export default function JobsView({
       }
       return true;
     });
-  }, [jobsSource, roleFilter, geoQuery]);
+  }, [jobsSource, roleFilter, debouncedQuery]);
 
   const mdsSource = consultants.length > 0 ? consultants : showSamples ? EXAMPLE_CONSULTANTS : [];
   const mdsUsingSamples = consultants.length === 0 && showSamples;
 
   const filteredMds = useMemo(() => {
-    const q = geoQuery.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     return mdsSource.filter((c) => {
       if (specFilter && (c.specialty || '').toLowerCase() !== specFilter.toLowerCase()) return false;
       if (q) {
@@ -97,7 +104,11 @@ export default function JobsView({
       }
       return true;
     });
-  }, [mdsSource, specFilter, geoQuery]);
+  }, [mdsSource, specFilter, debouncedQuery]);
+
+  useEffect(() => { setJobsPage(1); setMdsPage(1); }, [debouncedQuery, roleFilter, specFilter]);
+  const pagedJobs = useMemo(() => filteredJobs.slice((jobsPage - 1) * PAGE_SIZE, jobsPage * PAGE_SIZE), [filteredJobs, jobsPage]);
+  const pagedMds = useMemo(() => filteredMds.slice((mdsPage - 1) * PAGE_SIZE, mdsPage * PAGE_SIZE), [filteredMds, mdsPage]);
 
   function isLocked(item) {
     if (user?.role !== 'student_intern') return false;
@@ -112,24 +123,33 @@ export default function JobsView({
     }
     const plan = ASSISTED_HIRING_PLANS[hirePlan];
     const cleanPhone = normalizePhone(hirePhone);
+    const rl = checkRateLimit('assisted_hiring', 4, 60000);
+    if (!rl.allowed) {
+      notify(`Too many requests. Wait ${rl.retryAfterSec}s.`, 'error');
+      return;
+    }
     setSubmittingHire(true);
-    const { error } = await supabase.from('monetization_requests').insert([
-      {
-        request_type: 'assisted_hiring',
-        profile_id: user?.id || null,
-        name: hireName.trim(),
-        clinic_name: hireClinic.trim() || null,
-        phone: cleanPhone,
-        area: hireArea.trim() || null,
-        plan_code: plan.code,
-        amount: plan.amount,
-        details: {
-          role_needed: hireRoleNeeded,
-          notes: hireNotes.trim() || null,
-        },
-        status: 'pending',
+    const row = {
+      request_type: 'assisted_hiring',
+      profile_id: user?.id || null,
+      name: hireName.trim(),
+      clinic_name: hireClinic.trim() || null,
+      phone: cleanPhone,
+      area: hireArea.trim() || null,
+      plan_code: plan.code,
+      amount: plan.amount,
+      idempotency_key: createIdempotencyKey(),
+      details: {
+        role_needed: hireRoleNeeded,
+        notes: hireNotes.trim() || null,
       },
-    ]);
+      status: 'pending',
+    };
+    let { error } = await supabase.from('monetization_requests').insert([row]);
+    if (error && isMissingColumnError(error, 'idempotency_key')) {
+      const { idempotency_key, ...legacyRow } = row;
+      ({ error } = await supabase.from('monetization_requests').insert([legacyRow]));
+    }
     setSubmittingHire(false);
     if (error) {
       notify(`Request error: ${error.message}`, 'error');
@@ -248,6 +268,9 @@ export default function JobsView({
             </div>
           )}
 
+          {loading && liveJobs.length === 0 ? (
+            <SkeletonCardGrid count={4} />
+          ) : (
           <div className="card-grid">
             {filteredJobs.length === 0 ? (
               <div className="empty-card">
@@ -257,7 +280,7 @@ export default function JobsView({
                 <button className="btn-primary" onClick={onPostJob}>Post Opening</button>
               </div>
             ) : (
-              filteredJobs.map((item) => {
+              pagedJobs.map((item) => {
                 const locked = isLocked(item);
                 const roleBadge =
                   item.listing_type === 'job_visiting_mds'
@@ -299,6 +322,8 @@ export default function JobsView({
               })
             )}
           </div>
+          )}
+          <PaginationBar page={jobsPage} totalItems={filteredJobs.length} pageSize={PAGE_SIZE} onPageChange={setJobsPage} />
         </>
       )}
 
@@ -311,6 +336,9 @@ export default function JobsView({
             </div>
           )}
 
+          {loading && consultants.length === 0 ? (
+            <SkeletonCardGrid count={4} />
+          ) : (
           <div className="card-grid">
             {filteredMds.length === 0 ? (
               <div className="empty-card">
@@ -320,7 +348,7 @@ export default function JobsView({
                 <button className="btn-primary" onClick={onJoinAsMds}>Register as Visiting MDS</button>
               </div>
             ) : (
-              filteredMds.map((c) => {
+              pagedMds.map((c) => {
                 const waUrl = c.phone
                   ? buildWhatsAppUrl(c.phone, `Hi ${c.full_name}, I found your ${c.specialty || 'MDS'} consultant profile on Dental Guru Guide and would like to check visiting case availability.`)
                   : null;
@@ -363,6 +391,8 @@ export default function JobsView({
               })
             )}
           </div>
+          )}
+          <PaginationBar page={mdsPage} totalItems={filteredMds.length} pageSize={PAGE_SIZE} onPageChange={setMdsPage} />
         </>
       )}
 

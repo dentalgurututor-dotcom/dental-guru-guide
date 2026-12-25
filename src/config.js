@@ -5,10 +5,10 @@ export const APP_CITY_TAG = 'Bengaluru Pilot';
 export const APP_SUBTITLE = 'Small-Batch Immersion, Jobs, Visiting MDS & Browser Clinic Tools';
 
 // Set VITE_ADMIN_PIN in .env.local / Vercel Environment Variables to override.
-export const ADMIN_PIN = import.meta.env.VITE_ADMIN_PIN || '2026';
+export const ADMIN_PIN = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_ADMIN_PIN) || '2026';
 
 // Set VITE_ORGANIZER_WHATSAPP in .env.local / Vercel (digits only, e.g. 919876543210).
-export const ORGANIZER_WHATSAPP = (import.meta.env.VITE_ORGANIZER_WHATSAPP || '').replace(/\D/g, '');
+export const ORGANIZER_WHATSAPP = String((typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_ORGANIZER_WHATSAPP) || '').replace(/\D/g, '');
 
 export const EQUIPMENT_OPTIONS = [
   'Rotary Endo',
@@ -166,9 +166,23 @@ export function safeHttpUrl(raw) {
   }
 }
 
+export function safeImageSrc(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (s.startsWith('data:image/webp;base64,') && s.length <= 135000) return s;
+  return safeHttpUrl(s);
+}
+
+export function sanitizeFilterText(raw) {
+  return String(raw ?? '').replace(/[,();]/g, ' ').trim();
+}
+
 export function csvCell(v) {
-  const s = String(v ?? '').replace(/"/g, '""');
-  return `"${s}"`;
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  return `"${s.replace(/"/g, '""')}"`;
 }
 
 export function downloadCsv(filename, headers, rows) {
@@ -260,24 +274,69 @@ function bytesToHex(buf) {
     .join('');
 }
 
-export async function hashPassword(password, existingSalt = null) {
-  if (existingSalt) {
-    const data = new TextEncoder().encode(`${existingSalt}:${password}`);
-    const digest = await crypto.subtle.digest('SHA-256', data);
-    return `${existingSalt}:${bytesToHex(digest)}`;
+const PBKDF2_ITERATIONS = 210000;
+
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
-  const saltBytes = new Uint8Array(16);
-  crypto.getRandomValues(saltBytes);
-  const salt = bytesToHex(saltBytes);
-  const data = new TextEncoder().encode(`${salt}:${password}`);
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return `${salt}:${bytesToHex(digest)}`;
+  return bytes;
+}
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function pbkdf2Hex(password, saltHex, iterations = PBKDF2_ITERATIONS) {
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const derived = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: hexToBytes(saltHex), iterations, hash: 'SHA-256' },
+    keyMaterial,
+    256
+  );
+  return bytesToHex(derived);
+}
+
+// Note: Uses strong PBKDF2-SHA256 (210k iterations) in browser WebCrypto.
+// For server-side Argon2id hashing, migrate logins to Supabase Auth / Edge Functions.
+export async function hashPassword(password, existingSalt = null, iterations = PBKDF2_ITERATIONS) {
+  const salt =
+    existingSalt ||
+    (() => {
+      const saltBytes = new Uint8Array(16);
+      crypto.getRandomValues(saltBytes);
+      return bytesToHex(saltBytes);
+    })();
+  const derivedHex = await pbkdf2Hex(password, salt, iterations);
+  return `pbkdf2$${iterations}$${salt}$${derivedHex}`;
+}
+
+export function needsHashUpgrade(storedHash) {
+  return Boolean(storedHash && !String(storedHash).startsWith('pbkdf2$'));
 }
 
 export async function verifyPassword(password, storedHash) {
-  if (!storedHash || !storedHash.includes(':')) return false;
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  if (storedHash.startsWith('pbkdf2$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]);
+    const salt = parts[2];
+    const expected = parts[3];
+    if (!Number.isFinite(iterations) || iterations < 10000 || !salt || !expected) return false;
+    const computed = await pbkdf2Hex(password, salt, iterations);
+    return timingSafeEqualStr(computed, expected);
+  }
+  // Legacy pilot SHA-256 format compatibility (auto-upgraded on next successful login)
+  if (!storedHash.includes(':')) return false;
   const [salt, expected] = storedHash.split(':');
   if (!salt || !expected) return false;
-  const computed = await hashPassword(password, salt);
-  return computed === `${salt}:${expected}`;
+  const data = new TextEncoder().encode(`${salt}:${password}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return timingSafeEqualStr(bytesToHex(digest), expected);
 }

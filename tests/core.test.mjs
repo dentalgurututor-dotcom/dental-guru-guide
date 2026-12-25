@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  csvCell,
+  hashPassword,
+  isValidIndianMobile,
+  needsHashUpgrade,
+  normalizePhone,
+  safeHttpUrl,
+  safeImageSrc,
+  verifyPassword,
+} from '../src/config.js';
+import { CLINICAL_QUIZ_BANK } from '../src/data/contentData.js';
+import {
+  CircuitBreaker,
+  TTLCache,
+  checkRateLimit,
+  createIdempotencyKey,
+  resetRateLimit,
+} from '../src/utils/appUtils.js';
+import { getLatencyStats, maskPii, percentile, recordApiMetric, resetTelemetry } from '../src/utils/logger.js';
+
+test('Indian mobile validation & normalization', () => {
+  assert.equal(normalizePhone('+91 98765 43210'), '9876543210');
+  assert.equal(isValidIndianMobile('9876543210'), true);
+  assert.equal(isValidIndianMobile('1234567890'), false);
+  assert.equal(isValidIndianMobile('98765'), false);
+});
+
+test('URL & WebP image sanitization blocks unsafe schemes', () => {
+  assert.equal(safeHttpUrl('javascript:alert(1)'), null);
+  assert.equal(safeHttpUrl('data:text/html,hi'), null);
+  assert.equal(safeHttpUrl('https://example.com/a.webp'), 'https://example.com/a.webp');
+  assert.equal(safeImageSrc('data:image/webp;base64,AAAA'), 'data:image/webp;base64,AAAA');
+  assert.equal(safeImageSrc('data:image/svg+xml;base64,AAAA'), null);
+});
+
+test('CSV cell escapes Excel formula injection', () => {
+  assert.equal(csvCell('=SUM(A1:A2)'), "'=SUM(A1:A2)".replace(/^/, '"') + '"');
+  assert.equal(csvCell('+919876543210'), "'+919876543210".replace(/^/, '"') + '"');
+  assert.equal(csvCell('Hello "Doc"'), '"Hello ' + '""Doc""' + '"');
+});
+
+test('PBKDF2 password hashing, verify & legacy upgrade detection', async () => {
+  const hash = await hashPassword('StrongPass123');
+  assert.ok(hash.startsWith('pbkdf2$'));
+  assert.equal(needsHashUpgrade(hash), false);
+  assert.equal(await verifyPassword('StrongPass123', hash), true);
+  assert.equal(await verifyPassword('WrongPass', hash), false);
+  assert.equal(needsHashUpgrade('deadbeef:abcdef'), true);
+});
+
+test('TTL cache hit, expiry and invalidation', () => {
+  const cache = new TTLCache(1000, 2);
+  cache.set('a', 1, 1000, 100);
+  assert.equal(cache.get('a', 500), 1);
+  assert.equal(cache.get('a', 1500), null);
+  cache.set('b', 2, 1000, 100);
+  cache.set('c', 3, 1000, 100);
+  cache.set('d', 4, 1000, 100);
+  assert.equal(cache.size(), 2);
+  cache.invalidate();
+  assert.equal(cache.size(), 0);
+});
+
+test('Circuit breaker trips OPEN after threshold and recovers', () => {
+  const cb = new CircuitBreaker({ failureThreshold: 2, resetTimeoutMs: 5000 });
+  assert.equal(cb.canAttempt(0), true);
+  cb.recordFailure(100);
+  assert.equal(cb.state, 'CLOSED');
+  cb.recordFailure(200);
+  assert.equal(cb.state, 'OPEN');
+  assert.equal(cb.canAttempt(1000), false);
+  assert.equal(cb.canAttempt(6000), true);
+  assert.equal(cb.state, 'HALF_OPEN');
+  cb.recordSuccess();
+  assert.equal(cb.state, 'CLOSED');
+});
+
+test('Rate limiter blocks rapid bursts inside window', () => {
+  resetRateLimit('test_rl');
+  assert.equal(checkRateLimit('test_rl', 2, 10000, 100).allowed, true);
+  assert.equal(checkRateLimit('test_rl', 2, 10000, 200).allowed, true);
+  assert.equal(checkRateLimit('test_rl', 2, 10000, 300).allowed, false);
+  assert.equal(checkRateLimit('test_rl', 2, 10000, 12000).allowed, true);
+});
+
+test('Idempotency keys are unique', () => {
+  const a = createIdempotencyKey();
+  const b = createIdempotencyKey();
+  assert.ok(a.length >= 12);
+  assert.notEqual(a, b);
+});
+
+test('P95 latency & PII masking', () => {
+  resetTelemetry();
+  for (const ms of [100, 200, 300, 400, 1000]) {
+    recordApiMetric({ durationMs: ms, ok: true, status: 200, path: '/test' });
+  }
+  const st = getLatencyStats();
+  assert.equal(st.p50Ms, 300);
+  assert.equal(st.p95Ms, 1000);
+  assert.equal(percentile([10, 20, 30], 95), 30);
+  assert.equal(maskPii('9876543210'), '***3210');
+  assert.equal(maskPii('doctor@example.com'), 'do***@example.com');
+});
+
+test('Quiz bank integrity (30 Qs, 10 Easy/Medium/Hard, balanced answers)', () => {
+  assert.equal(CLINICAL_QUIZ_BANK.length, 30);
+  const diffCounts = { easy: 0, medium: 0, hard: 0 };
+  const ansCounts = [0, 0, 0, 0];
+  for (const q of CLINICAL_QUIZ_BANK) {
+    assert.ok(q.options.length === 4);
+    assert.ok(q.ans >= 0 && q.ans <= 3);
+    assert.ok(q.exp.length > 10);
+    diffCounts[q.difficulty] += 1;
+    ansCounts[q.ans] += 1;
+  }
+  assert.deepEqual(diffCounts, { easy: 10, medium: 10, hard: 10 });
+  for (const c of ansCounts) assert.ok(c >= 5 && c <= 10);
+});

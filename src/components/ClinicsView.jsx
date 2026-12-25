@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDebounce } from '../utils/useDebounce';
+import { PaginationBar, SkeletonCardGrid } from './UiPrimitives';
 import { EQUIPMENT_OPTIONS, safeHttpUrl } from '../config';
 import { EXAMPLE_CLINICS } from '../data/contentData';
 import {
@@ -24,12 +26,15 @@ export default function ClinicsView({
 }) {
   const [selectedTag, setSelectedTag] = useState('');
   const [filterMode, setFilterMode] = useState('all');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 9;
+  const debouncedQuery = useDebounce(geoQuery, 300);
 
   const source = clinics.length > 0 ? clinics : showSamples ? EXAMPLE_CLINICS : [];
   const usingSamples = clinics.length === 0 && showSamples;
 
   const filtered = useMemo(() => {
-    const q = geoQuery.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     return source.filter((c) => {
       if (filterMode === 'observers' && !c.accepts_observers) return false;
       if (filterMode === 'verified' && !c.is_verified) return false;
@@ -43,7 +48,10 @@ export default function ClinicsView({
       }
       return true;
     });
-  }, [source, filterMode, selectedTag, geoQuery]);
+  }, [source, filterMode, selectedTag, debouncedQuery]);
+
+  useEffect(() => { setPage(1); }, [debouncedQuery, filterMode, selectedTag]);
+  const paged = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
 
   return (
     <div className="section-stack">
@@ -101,6 +109,9 @@ export default function ClinicsView({
         </div>
       )}
 
+      {loading && clinics.length === 0 ? (
+        <SkeletonCardGrid count={4} />
+      ) : (
       <div className="card-grid">
         {filtered.length === 0 ? (
           <div className="empty-card">
@@ -110,7 +121,7 @@ export default function ClinicsView({
             <button className="btn-primary" onClick={onAddClinic}>Add Clinic</button>
           </div>
         ) : (
-          filtered.map((c) => {
+          paged.map((c) => {
             const count = c.isDemo ? 0 : listings.filter((l) => l.clinic_id === c.id).length;
             const mapsHref = safeHttpUrl(c.google_maps_url);
             return (
@@ -159,6 +170,8 @@ export default function ClinicsView({
           })
         )}
       </div>
+      )}
+      <PaginationBar page={page} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
     </div>
   );
 }

@@ -1,4 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDebounce } from '../utils/useDebounce';
+import { checkRateLimit } from '../utils/appUtils';
+import { getLatencyStats, getRecentLogs, logEvent } from '../utils/logger';
+import { PaginationBar } from './UiPrimitives';
 import { supabase } from '../supabaseClient';
 import {
   ADMIN_PIN,
@@ -23,12 +27,21 @@ export default function AdminView({
   showSamples,
   onToggleSamples,
   onPublicRefresh,
+  circuitStatus,
+  cacheSize,
+  onResetCircuit,
+  onClearCache,
   notify,
 }) {
   const [unlocked, setUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [subTab, setSubTab] = useState('bookings');
   const [revFilter, setRevFilter] = useState('all');
+  const [adminSearch, setAdminSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [healthTick, setHealthTick] = useState(0);
+  const PAGE_SIZE = 15;
+  const debouncedSearch = useDebounce(adminSearch, 250);
 
   const [profiles, setProfiles] = useState([]);
   const [clinics, setClinics] = useState([]);
@@ -40,7 +53,7 @@ export default function AdminView({
 
   async function fetchAll() {
     const reqs = [
-      supabase.from('profiles').select('*').order('created_at', { ascending: false }),
+      supabase.from('profiles').select('id, role, full_name, email, phone, area, pincode, specialty, reg_number, is_verified, mobile_verified, created_at').order('created_at', { ascending: false }),
       supabase.from('clinics').select('*, profiles(full_name, phone, reg_number)').order('created_at', { ascending: false }),
       supabase.from('listings').select('*, clinics(clinic_name, area, pincode)').order('created_at', { ascending: false }),
       supabase
@@ -73,38 +86,87 @@ export default function AdminView({
   }
 
   async function toggleVerifyProfile(id, current) {
+    const prev = profiles;
+    setProfiles((list) => list.map((p) => (p.id === id ? { ...p, is_verified: !current } : p)));
     const { error } = await supabase.from('profiles').update({ is_verified: !current }).eq('id', id);
-    if (error) notify(`Update error: ${error.message}`, 'error');
-    fetchAll();
+    if (error) {
+      setProfiles(prev);
+      notify(`Update error: ${error.message}`, 'error');
+      return;
+    }
+    logEvent('info', 'admin.profile_verify', { targetId: id, verified: !current });
     onPublicRefresh();
   }
 
   async function toggleVerifyMobile(id, current) {
+    const prev = profiles;
+    setProfiles((list) => list.map((p) => (p.id === id ? { ...p, mobile_verified: !current } : p)));
     const { error } = await supabase.from('profiles').update({ mobile_verified: !current }).eq('id', id);
     if (error) {
+      setProfiles(prev);
       notify('Run supabase_migration_v4_fixes.sql to enable mobile verification toggle.', 'error');
       return;
     }
-    fetchAll();
+    logEvent('info', 'admin.mobile_verify', { targetId: id, verified: !current });
     onPublicRefresh();
   }
 
   async function toggleVerifyClinic(id, current) {
-    await supabase.from('clinics').update({ is_verified: !current }).eq('id', id);
-    fetchAll();
+    const prev = clinics;
+    setClinics((list) => list.map((c) => (c.id === id ? { ...c, is_verified: !current } : c)));
+    const { error } = await supabase.from('clinics').update({ is_verified: !current }).eq('id', id);
+    if (error) {
+      setClinics(prev);
+      notify(`Clinic update error: ${error.message}`, 'error');
+      return;
+    }
     onPublicRefresh();
   }
 
   async function updateBookingStatus(id, status) {
-    await supabase.from('bookings_applications').update({ status }).eq('id', id);
-    fetchAll();
+    const prev = bookings;
+    setBookings((list) => list.map((b) => (b.id === id ? { ...b, status } : b)));
+    const { error } = await supabase.from('bookings_applications').update({ status }).eq('id', id);
+    if (error) {
+      setBookings(prev);
+      notify(`Status error: ${error.message}`, 'error');
+      return;
+    }
+    logEvent('info', 'admin.booking_status', { targetId: id, status });
     onPublicRefresh();
   }
 
   async function updateListingStatus(id, status) {
-    await supabase.from('listings').update({ status }).eq('id', id);
-    fetchAll();
+    const prev = listings;
+    setListings((list) => list.map((l) => (l.id === id ? { ...l, status } : l)));
+    const { error } = await supabase.from('listings').update({ status }).eq('id', id);
+    if (error) {
+      setListings(prev);
+      notify(`Listing error: ${error.message}`, 'error');
+      return;
+    }
     onPublicRefresh();
+  }
+
+  function downloadJsonBackup() {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      profiles,
+      clinics,
+      listings,
+      bookings,
+      questions,
+      marketItems,
+      monetizationRequests: revRequests,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dental-guru-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('JSON backup downloaded (password hashes excluded).');
   }
 
   async function deleteListing(id) {
@@ -147,6 +209,37 @@ export default function AdminView({
     .reduce((acc, r) => acc + Number(r.amount || 0), 0);
   const revPendingCount = revRequests.filter((r) => r.status === 'pending').length;
 
+  useEffect(() => { setPage(1); }, [subTab, revFilter, debouncedSearch]);
+
+  const matchSearch = (fields) => {
+    const q = debouncedSearch.trim().toLowerCase();
+    if (!q) return true;
+    return fields.some((f) => String(f || '').toLowerCase().includes(q));
+  };
+
+  const shownBookings = useMemo(
+    () => bookings.filter((b) => matchSearch([b.profiles?.full_name, b.profiles?.phone, b.listings?.title, b.listings?.clinics?.clinic_name, b.status])),
+    [bookings, debouncedSearch]
+  );
+  const shownProfiles = useMemo(
+    () => profiles.filter((p) => matchSearch([p.full_name, p.email, p.phone, p.area, p.reg_number, p.role])),
+    [profiles, debouncedSearch]
+  );
+  const shownClinics = useMemo(
+    () => clinics.filter((c) => matchSearch([c.clinic_name, c.area, c.pincode, c.profiles?.full_name])),
+    [clinics, debouncedSearch]
+  );
+  const shownListings = useMemo(
+    () => listings.filter((l) => matchSearch([l.title, l.clinics?.clinic_name, l.clinics?.area, l.status])),
+    [listings, debouncedSearch]
+  );
+  const shownRev = useMemo(
+    () => filteredRev.filter((r) => matchSearch([r.name, r.clinic_name, r.phone, r.area, r.status])),
+    [filteredRev, debouncedSearch]
+  );
+  const latency = useMemo(() => getLatencyStats(), [healthTick, unlocked, subTab, profiles.length, bookings.length]);
+  const logs = useMemo(() => getRecentLogs(), [healthTick, unlocked, subTab]);
+
   if (!unlocked) {
     return (
       <div className="panel-card pin-shell">
@@ -157,10 +250,17 @@ export default function AdminView({
           className="search-row"
           onSubmit={(e) => {
             e.preventDefault();
+            const rl = checkRateLimit('admin_pin', 5, 60000);
+            if (!rl.allowed) {
+              notify(`Too many PIN attempts. Wait ${rl.retryAfterSec}s.`, 'error');
+              return;
+            }
             if (pinInput === ADMIN_PIN) {
               setUnlocked(true);
+              logEvent('info', 'admin.unlocked');
               fetchAll();
             } else {
+              logEvent('warn', 'admin.pin_failed');
               notify('Incorrect Admin PIN', 'error');
             }
           }}
@@ -257,7 +357,16 @@ export default function AdminView({
         <button className={subTab === 'listings' ? 'active' : ''} onClick={() => setSubTab('listings')}>Listings ({listings.length})</button>
         {v2Ready && <button className={subTab === 'mentor' ? 'active' : ''} onClick={() => setSubTab('mentor')}>Mentor Q&amp;A ({questions.length})</button>}
         {v2Ready && <button className={subTab === 'market' ? 'active' : ''} onClick={() => setSubTab('market')}>Market ({marketItems.length})</button>}
+        <button className={subTab === 'system' ? 'active' : ''} onClick={() => { setSubTab('system'); setHealthTick((t) => t + 1); }}>System Health</button>
       </div>
+      {subTab !== 'system' && (
+        <input
+          type="search"
+          placeholder="Search current admin tab (debounced)..."
+          value={adminSearch}
+          onChange={(e) => setAdminSearch(e.target.value)}
+        />
+      )}
 
       {subTab === 'bookings' && (
         <div className="form-stack">
@@ -266,7 +375,7 @@ export default function AdminView({
           <table>
             <thead><tr><th>Candidate</th><th>Opportunity</th><th>Fee</th><th>Status</th><th>WhatsApp</th></tr></thead>
             <tbody>
-              {bookings.map((b) => {
+              {shownBookings.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((b) => {
                 const wa = buildWhatsAppUrl(
                   b.profiles?.phone,
                   `Hi ${b.profiles?.full_name}, regarding your request for ${b.listings?.title} at ${b.listings?.clinics?.clinic_name} on ${APP_NAME}:`
@@ -292,6 +401,7 @@ export default function AdminView({
             </tbody>
           </table>
           </div>
+          <PaginationBar page={page} totalItems={shownBookings.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
         </div>
       )}
 
@@ -346,7 +456,7 @@ export default function AdminView({
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredRev.map((r) => {
+                    {shownRev.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((r) => {
                       const detailStr =
                         r.request_type === 'lab_quote'
                           ? `${r.details?.monthly_volume || ''} · ${(r.details?.work_types || []).join(', ')}`
@@ -390,6 +500,7 @@ export default function AdminView({
                   </tbody>
                 </table>
               </div>
+              <PaginationBar page={page} totalItems={shownRev.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
             </>
           )}
         </div>
@@ -400,7 +511,7 @@ export default function AdminView({
           <table>
             <thead><tr><th>Name</th><th>Role</th><th>Phone</th><th>Mobile</th><th>Reg No.</th><th>Area</th><th>Profile</th></tr></thead>
             <tbody>
-              {profiles.map((p) => (
+              {shownProfiles.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((p) => (
                 <tr key={p.id}>
                   <td><strong>{p.full_name}</strong>{p.email && <div className="muted small">{p.email}</div>}{p.specialty && <div className="muted small">{p.specialty}</div>}</td>
                   <td>{ROLE_LABELS[p.role] || p.role}</td>
@@ -427,12 +538,14 @@ export default function AdminView({
         </div>
       )}
 
+      {subTab === 'profiles' && <PaginationBar page={page} totalItems={shownProfiles.length} pageSize={PAGE_SIZE} onPageChange={setPage} />}
+
       {subTab === 'clinics' && (
         <div className="table-wrap">
           <table>
             <thead><tr><th>Clinic</th><th>Owner</th><th>Area</th><th>Chairs</th><th>Verify</th></tr></thead>
             <tbody>
-              {clinics.map((c) => (
+              {shownClinics.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((c) => (
                 <tr key={c.id}>
                   <td><strong>{c.clinic_name}</strong></td>
                   <td>{c.profiles?.full_name}<div className="muted small">{c.profiles?.phone}</div></td>
@@ -450,12 +563,14 @@ export default function AdminView({
         </div>
       )}
 
+      {subTab === 'clinics' && <PaginationBar page={page} totalItems={shownClinics.length} pageSize={PAGE_SIZE} onPageChange={setPage} />}
+
       {subTab === 'listings' && (
         <div className="table-wrap">
           <table>
             <thead><tr><th>Title</th><th>Clinic</th><th>Fee / Payout</th><th>Status</th><th></th></tr></thead>
             <tbody>
-              {listings.map((l) => (
+              {shownListings.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((l) => (
                 <tr key={l.id}>
                   <td>{l.title}</td>
                   <td>{l.clinics?.clinic_name} ({l.clinics?.area})</td>
@@ -474,6 +589,8 @@ export default function AdminView({
           </table>
         </div>
       )}
+
+      {subTab === 'listings' && <PaginationBar page={page} totalItems={shownListings.length} pageSize={PAGE_SIZE} onPageChange={setPage} />}
 
       {subTab === 'mentor' && v2Ready && (
         <div className="table-wrap">
@@ -512,6 +629,45 @@ export default function AdminView({
           </table>
         </div>
       )}
+
+      {subTab === 'system' && (
+        <div className="form-stack">
+          <div className="kpi-row">
+            <div className="kpi-card kpi-dark">
+              <span>API Latency (P50 / P95)</span>
+              <strong className="tabular">{latency.p50Ms}ms / {latency.p95Ms}ms</strong>
+              <small>{latency.sampleCount} samples · max {latency.maxMs}ms</small>
+            </div>
+            <div className="kpi-card kpi-emerald">
+              <span>Reliability &amp; Circuit</span>
+              <strong className="tabular">{circuitStatus?.state || 'CLOSED'}</strong>
+              <small>{latency.totalRequests} reqs · {latency.errorRatePct}% err · {latency.totalTimeouts} timeouts</small>
+            </div>
+          </div>
+
+          <div className="panel-head-inline">
+            <span className="muted small">Client TTL Cache Entries: <strong>{cacheSize ?? 0}</strong></span>
+            <div className="btn-group">
+              <button className="btn-ghost btn-sm" onClick={() => { onClearCache?.(); setHealthTick((t) => t + 1); notify('Client cache cleared.'); }}>Clear Cache</button>
+              <button className="btn-ghost btn-sm" onClick={() => { onResetCircuit?.(); setHealthTick((t) => t + 1); notify('Circuit breaker reset.'); }}>Reset Circuit</button>
+              <button className="btn-primary btn-sm" onClick={downloadJsonBackup}><IconDownload size={14} /> JSON Backup</button>
+            </div>
+          </div>
+
+          <div>
+            <h3 style={{ margin: '6px 0 8px' }}>Recent Structured Logs (PII Masked)</h3>
+            {logs.length === 0 ? (
+              <p className="muted small">No events logged in this session yet.</p>
+            ) : (
+              <pre className="system-log-box">{logs.slice(0, 20).map((l) => JSON.stringify(l)).join('\n')}</pre>
+            )}
+          </div>
+          <p className="muted small">
+            Automatic daily database backups require Supabase Pro; use JSON Backup above anytime during your pilot.
+          </p>
+        </div>
+      )}
+
     </div>
   );
 }

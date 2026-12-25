@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { checkRateLimit } from '../utils/appUtils';
+import { EmptyState, PaginationBar, SkeletonRows } from './UiPrimitives';
 import { supabase } from '../supabaseClient';
 import { MENTOR_CATEGORIES, ROLE_LABELS, todayIsoDate } from '../config';
 import {
@@ -74,6 +76,7 @@ export default function LearnView({
   user,
   initialSubTab = 'assistant',
   mentorQuestions,
+  loading,
   v2Ready,
   showSamples,
   onToggleSamples,
@@ -200,6 +203,9 @@ export default function LearnView({
   const [postingQ, setPostingQ] = useState(false);
   const [replyText, setReplyText] = useState({});
   const [postingReply, setPostingReply] = useState('');
+  const [optimisticAnswers, setOptimisticAnswers] = useState({});
+  const [mentorPage, setMentorPage] = useState(1);
+  const MENTOR_PAGE_SIZE = 8;
 
   const liveQ = mentorQuestions || [];
   const qSource = liveQ.length > 0 ? liveQ : showSamples ? EXAMPLE_MENTOR_QUESTIONS : [];
@@ -210,11 +216,19 @@ export default function LearnView({
     return qSource.filter((q) => q.category === mentorCat);
   }, [qSource, mentorCat]);
 
+  useEffect(() => { setMentorPage(1); }, [mentorCat]);
+  const pagedQ = useMemo(() => filteredQ.slice((mentorPage - 1) * MENTOR_PAGE_SIZE, mentorPage * MENTOR_PAGE_SIZE), [filteredQ, mentorPage]);
+
   async function submitQuestion(e) {
     e.preventDefault();
     if (!qTitle.trim() || !qBody.trim()) return;
     if (!v2Ready || !supabase) {
       notify('Run supabase_migration_v2.sql in Supabase SQL Editor to enable live Q&A posting.', 'error');
+      return;
+    }
+    const rl = checkRateLimit('mentor_q', 3, 60000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before posting another question.`, 'error');
       return;
     }
     setPostingQ(true);
@@ -250,15 +264,32 @@ export default function LearnView({
       notify('Run supabase_migration_v2.sql in Supabase to save answers.', 'error');
       return;
     }
+    const rl = checkRateLimit('mentor_reply', 6, 60000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before replying again.`, 'error');
+      return;
+    }
+    const tempId = `opt_${Date.now()}`;
+    const draftAns = {
+      id: tempId,
+      question_id: qId,
+      author_id: user?.id || null,
+      author_label: user?.full_name || 'Visiting Clinician',
+      author_role: user?.role || 'bds',
+      body,
+      is_verified_mentor: Boolean(user?.is_verified && (user.role === 'mds' || user.role === 'clinic')),
+    };
+    setOptimisticAnswers((prev) => ({ ...prev, [qId]: [...(prev[qId] || []), draftAns] }));
+    setReplyText((prev) => ({ ...prev, [qId]: '' }));
     setPostingReply(qId);
     const { error } = await supabase.from('mentor_answers').insert([
       {
         question_id: qId,
-        author_id: user?.id || null,
-        author_label: user?.full_name || 'Visiting Clinician',
-        author_role: user?.role || 'bds',
+        author_id: draftAns.author_id,
+        author_label: draftAns.author_label,
+        author_role: draftAns.author_role,
         body,
-        is_verified_mentor: Boolean(user?.is_verified && (user.role === 'mds' || user.role === 'clinic')),
+        is_verified_mentor: draftAns.is_verified_mentor,
       },
     ]);
     if (!error) {
@@ -266,12 +297,14 @@ export default function LearnView({
     }
     setPostingReply('');
     if (error) {
+      setOptimisticAnswers((prev) => ({ ...prev, [qId]: (prev[qId] || []).filter((x) => x.id !== tempId) }));
+      setReplyText((prev) => ({ ...prev, [qId]: body }));
       notify(`Reply error: ${error.message}`, 'error');
       return;
     }
-    setReplyText({ ...replyText, [qId]: '' });
     notify('Reply posted!');
-    onRefreshMentor();
+    await onRefreshMentor();
+    setOptimisticAnswers((prev) => ({ ...prev, [qId]: [] }));
   }
 
   return (
@@ -589,8 +622,17 @@ export default function LearnView({
             </div>
           )}
 
+          {loading && liveQ.length === 0 ? (
+            <SkeletonRows count={3} />
+          ) : filteredQ.length === 0 ? (
+            <EmptyState
+              icon={IconMessageCircle}
+              title="No questions in this category yet"
+              message="Ask your clinical or practice doubt above — mentors can reply anonymously or named."
+            />
+          ) : (
           <div className="quiz-stack">
-            {filteredQ.map((q) => (
+            {pagedQ.map((q) => (
               <article key={q.id} className={`panel-card ${q.isDemo ? 'demo-card' : ''}`}>
                 <div className="badge-row" style={{ marginBottom: 8 }}>
                   <span className="badge badge-indigo">{q.category}</span>
@@ -600,9 +642,9 @@ export default function LearnView({
                 <h3 style={{ margin: '0 0 6px' }}>{q.title}</h3>
                 <p className="desc">{q.body}</p>
 
-                {(q.answers || []).length > 0 && (
+                {[...(q.answers || []), ...(optimisticAnswers[q.id] || [])].length > 0 && (
                   <div className="answers-box">
-                    {q.answers.map((a) => (
+                    {[...(q.answers || []), ...(optimisticAnswers[q.id] || [])].map((a) => (
                       <div key={a.id} className="answer-item">
                         <div className="answer-meta">
                           <strong>{a.author_label}</strong>
@@ -635,6 +677,8 @@ export default function LearnView({
               </article>
             ))}
           </div>
+          )}
+          <PaginationBar page={mentorPage} totalItems={filteredQ.length} pageSize={MENTOR_PAGE_SIZE} onPageChange={setMentorPage} />
         </div>
       )}
     </div>

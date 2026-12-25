@@ -1,11 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDebounce } from '../utils/useDebounce';
+import { checkRateLimit } from '../utils/appUtils';
+import { convertFileToWebP } from '../utils/imageWebp';
+import { PaginationBar, SkeletonCardGrid } from './UiPrimitives';
 import { supabase } from '../supabaseClient';
 import {
   MARKET_CATEGORIES,
   buildWhatsAppUrl,
   formatINR,
   normalizePhone,
-  safeHttpUrl,
+  safeImageSrc,
 } from '../config';
 import { EXAMPLE_MARKETPLACE } from '../data/contentData';
 import {
@@ -20,6 +24,7 @@ import {
 export default function MarketView({
   user,
   items,
+  loading,
   v2Ready,
   showSamples,
   onToggleSamples,
@@ -43,13 +48,17 @@ export default function MarketView({
   const [desc, setDesc] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [compressingImg, setCompressingImg] = useState(false);
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 9;
+  const debouncedQuery = useDebounce(query, 300);
 
   const liveItems = items || [];
   const source = liveItems.length > 0 ? liveItems : showSamples ? EXAMPLE_MARKETPLACE : [];
   const usingSamples = liveItems.length === 0 && showSamples;
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     return source.filter((m) => {
       if (typeFilter !== 'all' && m.item_type !== typeFilter) return false;
       if (catFilter && m.category !== catFilter) return false;
@@ -63,7 +72,10 @@ export default function MarketView({
       }
       return true;
     });
-  }, [source, typeFilter, catFilter, query]);
+  }, [source, typeFilter, catFilter, debouncedQuery]);
+
+  useEffect(() => { setPage(1); }, [debouncedQuery, typeFilter, catFilter]);
+  const paged = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
 
   async function handlePost(e) {
     e.preventDefault();
@@ -71,9 +83,14 @@ export default function MarketView({
       notify('Run supabase_migration_v2.sql in Supabase SQL Editor first to enable Marketplace posts.', 'error');
       return;
     }
-    const cleanImg = imageUrl.trim() ? safeHttpUrl(imageUrl.trim()) : null;
+    const rl = checkRateLimit('market_post', 5, 60000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before posting again.`, 'error');
+      return;
+    }
+    const cleanImg = imageUrl.trim() ? safeImageSrc(imageUrl.trim()) : null;
     if (imageUrl.trim() && !cleanImg) {
-      notify('Image URL must start with https:// or http://', 'error');
+      notify('Use a valid https:// URL or upload a photo to auto-convert to WebP.', 'error');
       return;
     }
     setSubmitting(true);
@@ -106,6 +123,21 @@ export default function MarketView({
     setImageUrl('');
     notify('Marketplace listing published!');
     onRefresh();
+  }
+
+  async function handlePhotoUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCompressingImg(true);
+    try {
+      const res = await convertFileToWebP(file);
+      setImageUrl(res.dataUrl);
+      notify(`Photo converted to WebP (${Math.round(res.bytes / 1024)} KB).`);
+    } catch (err) {
+      notify(err.message || 'Could not compress photo.', 'error');
+    } finally {
+      setCompressingImg(false);
+    }
   }
 
   return (
@@ -168,6 +200,9 @@ export default function MarketView({
         </div>
       )}
 
+      {loading && liveItems.length === 0 ? (
+        <SkeletonCardGrid count={4} />
+      ) : (
       <div className="card-grid">
         {filtered.length === 0 ? (
           <div className="empty-card">
@@ -177,8 +212,8 @@ export default function MarketView({
             <button className="btn-primary" onClick={() => setShowPost(true)}>Post Free Listing</button>
           </div>
         ) : (
-          filtered.map((m) => {
-            const safeImg = safeHttpUrl(m.image_url);
+          paged.map((m) => {
+            const safeImg = safeImageSrc(m.image_url);
             const waUrl = m.seller_phone
               ? buildWhatsAppUrl(m.seller_phone, `Hi ${m.seller_name}, I saw "${m.title}" on Dental Guru Guide (${m.area}). Is it still available?`)
               : null;
@@ -186,7 +221,7 @@ export default function MarketView({
               <article key={m.id} className={`card listing-card ${m.isDemo ? 'demo-card' : ''}`}>
                 {safeImg && (
                   <div className="mkt-img-wrap">
-                    <img src={safeImg} alt={m.title} loading="lazy" />
+                    <img src={safeImg} alt={m.title} loading="lazy" decoding="async" width="400" height="250" />
                   </div>
                 )}
                 <div className="listing-top">
@@ -218,6 +253,8 @@ export default function MarketView({
           })
         )}
       </div>
+      )}
+      <PaginationBar page={page} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
 
       {showPost && (
         <div className="modal-backdrop" onClick={() => setShowPost(false)}>
@@ -256,7 +293,18 @@ export default function MarketView({
                 <input placeholder="Your Name" value={sellerName} onChange={(e) => setSellerName(e.target.value)} required />
                 <input type="tel" placeholder="WhatsApp Number" value={phone} onChange={(e) => setPhone(e.target.value)} required />
               </div>
-              <input type="url" placeholder="Optional Photo URL (https://...)" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} />
+              <div className="form-stack">
+                <input type="text" placeholder="Optional Photo URL (https://...) or upload below" value={imageUrl.startsWith('data:image/webp') ? 'WebP photo attached' : imageUrl} onChange={(e) => setImageUrl(e.target.value)} readOnly={imageUrl.startsWith('data:image/webp')} />
+                <div className="btn-group">
+                  <label className="btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+                    {compressingImg ? 'Compressing...' : 'Upload Photo (Auto WebP)'}
+                    <input type="file" accept="image/*" onChange={handlePhotoUpload} hidden disabled={compressingImg} />
+                  </label>
+                  {imageUrl && (
+                    <button type="button" className="btn-link" onClick={() => setImageUrl('')}>Clear photo</button>
+                  )}
+                </div>
+              </div>
               <textarea rows="3" placeholder="Brand, purchase year, warranty, included accessories, pickup notes..." value={desc} onChange={(e) => setDesc(e.target.value)} required />
               <button type="submit" className="btn-primary btn-block" disabled={submitting}>
                 {submitting ? 'Publishing...' : 'Publish Listing (Free)'}
