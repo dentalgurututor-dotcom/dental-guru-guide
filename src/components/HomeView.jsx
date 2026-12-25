@@ -1,9 +1,6 @@
 import { useState } from 'react';
-import {
-  APP_CITY_TAG,
-  APP_NAME,
-  formatINR,
-} from '../config';
+import { APP_CITY_TAG, APP_NAME, ROLE_LABELS, formatINR } from '../config';
+import { CLINICAL_QUIZ_BANK } from '../data/contentData';
 import {
   IconArrowRight,
   IconAward,
@@ -14,11 +11,11 @@ import {
   IconCheckCircle,
   IconClipboardCheck,
   IconGraduationCap,
-  IconMessageCircle,
   IconShieldCheck,
   IconShoppingBag,
   IconSparkles,
   IconStethoscope,
+  IconTooth,
   IconUsers,
 } from './Icons';
 
@@ -30,107 +27,33 @@ const ROLE_CARDS = [
   { id: 'assistant', group: 'assistant', title: 'Dental Assistant', sub: 'Free multi-language training modules & clinic jobs', icon: IconUsers },
 ];
 
-export default function HomeView({
-  user,
-  stats,
-  onNavigate,
-  onStartRoleSignup,
-  onOpenInstall,
-  canInstall,
-}) {
+export default function HomeView({ user, stats, onNavigate, onStartRoleSignup }) {
   const [roleGroup, setRoleGroup] = useState('dentist');
   const [pickedRole, setPickedRole] = useState('student_intern');
+  const [widgetTab, setWidgetTab] = useState('pulse');
+  const [quickOverhead, setQuickOverhead] = useState(120000);
+  const [quickChairs, setQuickChairs] = useState(2);
+  const [quickPick, setQuickPick] = useState(null);
+
+  const teaserQ = CLINICAL_QUIZ_BANK[0];
+  const quickHours = Math.max(1, quickChairs * 25 * 4);
+  const quickRate = Math.round(quickOverhead / quickHours);
 
   const toolCards = [
-    {
-      id: 'cohorts',
-      title: 'Immersion Cohorts',
-      desc: 'Small 3–4 observer batches shadowing rotary endo, Zirconia, scanners & implants. Includes printable logbook.',
-      tag: 'From ₹1,499',
-      accent: 'emerald',
-      icon: IconStethoscope,
-      cta: 'Browse cohorts',
-    },
-    {
-      id: 'jobs',
-      title: 'Jobs & Visiting MDS',
-      desc: 'Free BDS/MDS/assistant jobs, visiting MDS directory, plus optional Assisted Shortlist (no hire, no fee).',
-      tag: 'Free + Assisted',
-      accent: 'blue',
-      icon: IconBriefcase,
-      cta: 'View jobs & MDS',
-    },
-    {
-      id: 'tools_calc',
-      target: 'tools',
-      subTab: 'calc',
-      title: 'Clinic Cost Calculator',
-      desc: 'Compute your real hourly break-even chair rate and suggested fees for RCT, crowns, scaling & composites.',
-      tag: 'Browser Tool',
-      accent: 'teal',
-      icon: IconCalculator,
-      cta: 'Open calculator',
-    },
-    {
-      id: 'tools_check',
-      target: 'tools',
-      subTab: 'checklist',
-      title: 'Ops Checklist & Survival Pack',
-      desc: 'Free daily autoclave/BMW checklist plus the printable ₹299 EN/ಕನ್ನಡ Post-Op, Consent & Lab Rx kit.',
-      tag: 'Browser Tool',
-      accent: 'amber',
-      icon: IconClipboardCheck,
-      cta: 'Open checklist',
-    },
-    {
-      id: 'learn_assistant',
-      target: 'learn',
-      subTab: 'assistant',
-      title: 'Assistant Academy',
-      desc: '5 practical chairside SOP modules with English, Kannada & Hindi key phrases, quizzes & readiness badge.',
-      tag: 'Free Training',
-      accent: 'indigo',
-      icon: IconGraduationCap,
-      cta: 'Start training',
-    },
-    {
-      id: 'learn_quiz',
-      target: 'learn',
-      subTab: 'quiz',
-      title: 'Daily Clinical Drill',
-      desc: '5 quick BDS/private-practice MCQs daily with clinical rationales and streak tracking on your browser.',
-      tag: 'Daily Habit',
-      accent: 'rose',
-      icon: IconBrain,
-      cta: 'Take daily quiz',
-    },
-    {
-      id: 'learn_mentor',
-      target: 'learn',
-      subTab: 'mentor',
-      title: 'Ask a Mentor Q&A',
-      desc: 'Post real chairside doubts anonymously or named and get practical replies from experienced clinicians.',
-      tag: 'Community',
-      accent: 'teal',
-      icon: IconMessageCircle,
-      cta: 'Ask a question',
-    },
-    {
-      id: 'market',
-      title: 'Equipment & Space',
-      desc: 'Buy, sell, or lease used chairs, autoclaves, RVG sensors, and ready dental clinic spaces locally.',
-      tag: 'Marketplace',
-      accent: 'emerald',
-      icon: IconShoppingBag,
-      cta: 'Explore listings',
-    },
+    { id: 'cohorts', title: 'Immersion Cohorts', desc: 'Batch-ticket schedule for 3–4 observer rotations shadowing rotary endo, Zirconia & scanners.', tag: 'From ₹1,499', accent: 'emerald', icon: IconStethoscope, cta: 'Browse batches' },
+    { id: 'jobs', title: 'Jobs & Visiting MDS', desc: 'Master-detail job board plus visiting MDS availability calendar strips & Assisted Shortlist.', tag: 'Free + Assisted', accent: 'blue', icon: IconBriefcase, cta: 'Open hiring desk' },
+    { id: 'clinics', title: 'Opt-In Clinic Atlas', desc: 'Filter multi-chair Bengaluru practices by area, chairs & verified clinical equipment.', tag: 'Directory', accent: 'sage', icon: IconBuilding, cta: 'Explore clinics' },
+    { id: 'tools_calc', target: 'tools', subTab: 'calc', title: 'Cost Calculator & Lab Quotes', desc: 'Live overhead sliders, SVG cost breakdown & procedure fee margin bars.', tag: 'Browser Tool', accent: 'amber', icon: IconCalculator, cta: 'Open calculator' },
+    { id: 'tools_check', target: 'tools', subTab: 'checklist', title: 'Ops Checklist & Survival Pack', desc: 'Daily autoclave/BMW checklist ring + ₹299 EN/ಕನ್ನಡ Post-Op, Consent & Lab Rx kit.', tag: 'Safety + PDF', accent: 'amber', icon: IconClipboardCheck, cta: 'Open checklist' },
+    { id: 'learn_assistant', target: 'learn', subTab: 'assistant', title: 'Assistant Academy', desc: '5 chairside SOP modules with EN / ಕನ್ನಡ / हिन्दी cue phrases, copy button & badge.', tag: 'Free Training', accent: 'indigo', icon: IconGraduationCap, cta: 'Start modules' },
+    { id: 'learn_quiz', target: 'learn', subTab: 'quiz', title: 'Daily Quiz & FDI Chart', desc: 'Focused 1-by-1 MCQ drill (Easy/Med/Hard) plus an interactive Adult FDI Tooth Chart.', tag: 'Daily Habit', accent: 'indigo', icon: IconBrain, cta: 'Launch studio' },
+    { id: 'market', title: 'Equipment Exchange', desc: 'Buy, sell, or lease used chairs, autoclaves, RVG sensors & clinic rooms with auto-WebP upload.', tag: 'Marketplace', accent: 'slate', icon: IconShoppingBag, cta: 'Explore market' },
   ];
 
   const visibleRoles = ROLE_CARDS.filter((r) => r.group === roleGroup);
 
   return (
     <div className="home-stack">
-      {/* Hero Banner */}
       <section className="hero-banner">
         <div className="hero-copy">
           <div className="hero-eyebrow">
@@ -142,7 +65,7 @@ export default function HomeView({
             <span className="hero-highlight">all in one fast workspace.</span>
           </h1>
           <p className="hero-lead">
-            Built for Indian dental practices, fresh BDS grads, interns, visiting MDS specialists, and dental assistants. Use every tool right inside your browser with zero app-store friction.
+            Built for Indian dental practices, fresh BDS grads, interns, visiting MDS specialists, and dental assistants. Every room of your practice lives in one fast browser workspace.
           </p>
           <div className="hero-cta-row">
             <button className="btn-hero-primary" onClick={() => onNavigate('cohorts')}>
@@ -154,60 +77,136 @@ export default function HomeView({
             <button className="btn-hero-ghost" onClick={() => onNavigate('tools', 'pack')}>
               Survival Pack · ₹299
             </button>
-            <button className="btn-hero-ghost" onClick={onOpenInstall}>
-              Install App
-            </button>
           </div>
           <div className="hero-trust-row">
             <span><IconShieldCheck size={15} /> Opt-in clinics only (no scraped phonebooks)</span>
-            <span><IconCheckCircle size={15} /> Works on mobile &amp; desktop Chrome</span>
+            <span><IconTooth size={15} /> Built by a dentist, for dentists</span>
           </div>
         </div>
 
-        {/* Right Side: Interactive Preview Hub Card */}
         <div className="hero-preview-card">
-          <div className="preview-head">
-            <span className="preview-dot-label">
-              <span className="live-dot" /> Live Pilot Hub
-            </span>
-            <span className="preview-badge">Bengaluru</span>
-          </div>
-
-          <div className="preview-stat-grid">
-            <button className="preview-stat" onClick={() => onNavigate('cohorts')}>
-              <strong>{stats.cohorts}</strong>
-              <span>Live Cohorts</span>
+          <div className="widget-tabs" role="tablist">
+            <button className={widgetTab === 'pulse' ? 'active' : ''} onClick={() => setWidgetTab('pulse')}>
+              <span className="live-dot" /> Live Pulse
             </button>
-            <button className="preview-stat" onClick={() => onNavigate('jobs')}>
-              <strong>{stats.jobs}</strong>
-              <span>Open Jobs</span>
+            <button className={widgetTab === 'rate' ? 'active' : ''} onClick={() => setWidgetTab('rate')}>
+              Chair Rate
             </button>
-            <button className="preview-stat" onClick={() => onNavigate('clinics')}>
-              <strong>{stats.clinics}</strong>
-              <span>Opt-In Clinics</span>
-            </button>
-            <button className="preview-stat" onClick={() => onNavigate('learn', 'mentor')}>
-              <strong>{stats.questions}</strong>
-              <span>Mentor Q&amp;As</span>
+            <button className={widgetTab === 'quiz' ? 'active' : ''} onClick={() => setWidgetTab('quiz')}>
+              1-Q Quiz
             </button>
           </div>
 
-          <div className="preview-spotlight">
-            <div className="preview-spotlight-top">
-              <span className="badge badge-teal">Pilot Pricing</span>
-              <span className="preview-price">From {formatINR(1499)}</span>
+          {widgetTab === 'pulse' && (
+            <div className="widget-body">
+              <div className="preview-stat-grid">
+                <button className="preview-stat" onClick={() => onNavigate('cohorts')}>
+                  <strong className="tabular">{stats.cohorts}</strong>
+                  <span>Live Cohorts</span>
+                </button>
+                <button className="preview-stat" onClick={() => onNavigate('jobs')}>
+                  <strong className="tabular">{stats.jobs}</strong>
+                  <span>Open Jobs</span>
+                </button>
+                <button className="preview-stat" onClick={() => onNavigate('clinics')}>
+                  <strong className="tabular">{stats.clinics}</strong>
+                  <span>Opt-In Clinics</span>
+                </button>
+                <button className="preview-stat" onClick={() => onNavigate('learn', 'mentor')}>
+                  <strong className="tabular">{stats.questions}</strong>
+                  <span>Mentor Q&amp;As</span>
+                </button>
+              </div>
+              <div className="preview-spotlight">
+                <div className="preview-spotlight-top">
+                  <span className="badge badge-teal">Pilot Pricing</span>
+                  <span className="preview-price">From {formatINR(1499)}</span>
+                </div>
+                <strong>2-Day Weekend Intensive · Max 4 Observers</strong>
+                <p>Rotary endo, Zirconia crown prep, scanner workflow, printable logbook &amp; certificate.</p>
+                <button className="preview-link-btn" onClick={() => onNavigate('cohorts')}>
+                  View cohorts &amp; logbook <IconArrowRight size={14} />
+                </button>
+              </div>
             </div>
-            <strong>2-Day Weekend Intensive · Max 4 Observers</strong>
-            <p>Rotary endo, Zirconia crown prep, scanner workflow, printable Modern Dentistry Logbook &amp; co-signed certificate.</p>
-            <button className="preview-link-btn" onClick={() => onNavigate('cohorts')}>
-              View cohorts &amp; logbook <IconArrowRight size={14} />
-            </button>
-          </div>
+          )}
+
+          {widgetTab === 'rate' && (
+            <div className="widget-body quick-calc-widget">
+              <div className="quick-rate-readout">
+                <span className="muted small">Estimated Break-Even Chair Rate</span>
+                <strong className="tabular">{formatINR(quickRate)}<span>/hr</span></strong>
+                <small className="muted">Based on {quickHours} booked hrs/mo ({quickChairs} chair{quickChairs === 1 ? '' : 's'} × 25d × 4h)</small>
+              </div>
+              <label className="slider-field">
+                <span>Monthly Fixed Overhead: <strong>{formatINR(quickOverhead)}</strong></span>
+                <input type="range" min="40000" max="400000" step="10000" value={quickOverhead} onChange={(e) => setQuickOverhead(Number(e.target.value))} />
+              </label>
+              <label className="slider-field">
+                <span>Active Chairs: <strong>{quickChairs}</strong></span>
+                <input type="range" min="1" max="6" step="1" value={quickChairs} onChange={(e) => setQuickChairs(Number(e.target.value))} />
+              </label>
+              <button className="preview-link-btn" onClick={() => onNavigate('tools', 'calc')}>
+                Open full procedure fee calculator <IconArrowRight size={14} />
+              </button>
+            </div>
+          )}
+
+          {widgetTab === 'quiz' && (
+            <div className="widget-body quick-quiz-widget">
+              <div className="badge-row">
+                <span className="badge badge-indigo">{teaserQ.topic}</span>
+                <span className="badge diff-easy">Teaser</span>
+              </div>
+              <strong className="teaser-q">{teaserQ.q}</strong>
+              <div className="teaser-opts">
+                {teaserQ.options.slice(0, 3).map((opt, idx) => {
+                  const answered = quickPick !== null;
+                  let cls = 'teaser-opt';
+                  if (answered) {
+                    if (idx === teaserQ.ans) cls += ' right';
+                    else if (idx === quickPick) cls += ' wrong';
+                  }
+                  return (
+                    <button key={opt} type="button" className={cls} onClick={() => setQuickPick(idx)}>
+                      {opt}
+                    </button>
+                  );
+                })}
+              </div>
+              {quickPick !== null && (
+                <p className="muted small" style={{ margin: 0 }}>
+                  {quickPick === teaserQ.ans ? 'Spot on!' : 'Good try — '} {teaserQ.exp}
+                </p>
+              )}
+              <button className="preview-link-btn" onClick={() => onNavigate('learn', 'quiz')}>
+                Take full Daily Quiz (30 Qs) <IconArrowRight size={14} />
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Inline Role Onboarding (Direct on Home, no hidden modal needed) */}
-      {!user && (
+      {user ? (
+        <section className="resume-strip">
+          <div className="resume-copy">
+            <span className="badge badge-teal">{ROLE_LABELS[user.role] || user.role}</span>
+            <strong>Welcome back, {user.full_name.split(' ')[0]}</strong>
+            <span className="muted small">Press <kbd>Ctrl</kbd>+<kbd>K</kbd> anytime to jump fast.</span>
+          </div>
+          <div className="resume-actions">
+            <button className="btn-ghost btn-sm" onClick={() => onNavigate('learn', 'fdi')}>
+              <IconTooth size={14} /> FDI Chart
+            </button>
+            <button className="btn-ghost btn-sm" onClick={() => onNavigate('learn', 'quiz')}>
+              <IconBrain size={14} /> Daily Quiz
+            </button>
+            <button className="btn-primary btn-sm" onClick={() => onNavigate(user.role === 'clinic' ? 'my_clinic' : 'cohorts')}>
+              {user.role === 'clinic' ? 'My Clinic' : 'View Cohorts'}
+            </button>
+          </div>
+        </section>
+      ) : (
         <section className="panel-card onboard-panel">
           <div className="onboard-top">
             <div>
@@ -215,22 +214,10 @@ export default function HomeView({
               <p className="muted">Pick your role to jump straight into tailored cohorts, jobs, training, or clinic ops.</p>
             </div>
             <div className="segment-toggle">
-              <button
-                className={roleGroup === 'dentist' ? 'active' : ''}
-                onClick={() => {
-                  setRoleGroup('dentist');
-                  setPickedRole('student_intern');
-                }}
-              >
+              <button className={roleGroup === 'dentist' ? 'active' : ''} onClick={() => { setRoleGroup('dentist'); setPickedRole('student_intern'); }}>
                 Dentist / Clinic
               </button>
-              <button
-                className={roleGroup === 'assistant' ? 'active' : ''}
-                onClick={() => {
-                  setRoleGroup('assistant');
-                  setPickedRole('assistant');
-                }}
-              >
+              <button className={roleGroup === 'assistant' ? 'active' : ''} onClick={() => { setRoleGroup('assistant'); setPickedRole('assistant'); }}>
                 Dental Assistant
               </button>
             </div>
@@ -240,12 +227,7 @@ export default function HomeView({
             {visibleRoles.map((r) => {
               const Icon = r.icon;
               return (
-                <button
-                  key={r.id}
-                  type="button"
-                  className={`role-card ${pickedRole === r.id ? 'selected' : ''}`}
-                  onClick={() => setPickedRole(r.id)}
-                >
+                <button key={r.id} type="button" className={`role-card ${pickedRole === r.id ? 'selected' : ''}`} onClick={() => setPickedRole(r.id)}>
                   <div className="role-icon-box"><Icon size={18} /></div>
                   <div className="role-card-copy">
                     <strong>{r.title}</strong>
@@ -260,22 +242,18 @@ export default function HomeView({
             <span className="muted small">
               Selected: <strong>{ROLE_CARDS.find((r) => r.id === pickedRole)?.title}</strong> — phone + password protected, or optional Email OTP.
             </span>
-            <button
-              className="btn-primary"
-              onClick={() => onStartRoleSignup(pickedRole)}
-            >
+            <button className="btn-primary" onClick={() => onStartRoleSignup(pickedRole)}>
               Continue as {ROLE_CARDS.find((r) => r.id === pickedRole)?.title} <IconArrowRight size={15} />
             </button>
           </div>
         </section>
       )}
 
-      {/* 8-Card Tool Bento Grid */}
       <section className="section-block">
         <div className="section-head">
           <div>
-            <h2>Everything a dental team uses day to day</h2>
-            <p className="muted">Zero app-store download required — launch any module right in Chrome or install as a lightweight PWA.</p>
+            <h2>Every room of your practice, thoughtfully separated</h2>
+            <p className="muted">Same clinical dental foundation — distinct workspaces and tools tailored to each task.</p>
           </div>
         </div>
 
@@ -283,28 +261,20 @@ export default function HomeView({
           {toolCards.map((t) => {
             const Icon = t.icon;
             return (
-              <button
-                key={t.id}
-                type="button"
-                className={`bento-card accent-${t.accent}`}
-                onClick={() => onNavigate(t.target || t.id, t.subTab)}
-              >
+              <button key={t.id} type="button" className={`bento-card accent-${t.accent}`} onClick={() => onNavigate(t.target || t.id, t.subTab)}>
                 <div className="bento-top">
                   <div className="bento-icon-wrap"><Icon size={20} /></div>
                   <span className="bento-tag">{t.tag}</span>
                 </div>
                 <h3>{t.title}</h3>
                 <p>{t.desc}</p>
-                <span className="bento-cta">
-                  {t.cta} <IconArrowRight size={14} />
-                </span>
+                <span className="bento-cta">{t.cta} <IconArrowRight size={14} /></span>
               </button>
             );
           })}
         </div>
       </section>
 
-      {/* Honest Browser-First Comparison */}
       <section className="panel-card compare-panel">
         <div className="section-head">
           <div>
@@ -326,17 +296,17 @@ export default function HomeView({
               <tr>
                 <td>Small-batch shadowing (3–4 observers + logbook)</td>
                 <td className="muted">Rarely curated; mostly webinars</td>
-                <td className="col-highlight"><IconCheckCircle size={15} /> Built-in cohorts &amp; printable kit</td>
+                <td className="col-highlight"><IconCheckCircle size={15} /> Batch tickets &amp; printable kit</td>
               </tr>
               <tr>
                 <td>Clinic Costs Calculator &amp; Daily Checklist</td>
                 <td className="muted">Often locked inside mobile apps</td>
-                <td className="col-highlight"><IconCheckCircle size={15} /> Instant in browser, zero install</td>
+                <td className="col-highlight"><IconCheckCircle size={15} /> Live sliders, SVG bars &amp; BMW dots</td>
               </tr>
               <tr>
-                <td>Assistant Training (English / ಕನ್ನಡ / हिन्दी phrases)</td>
+                <td>Assistant Training (EN / ಕನ್ನಡ / हिन्दी phrases)</td>
                 <td className="muted">App-only or PDF handouts</td>
-                <td className="col-highlight"><IconCheckCircle size={15} /> Interactive SOPs + quiz badge</td>
+                <td className="col-highlight"><IconCheckCircle size={15} /> Interactive SOPs + FDI tooth chart</td>
               </tr>
               <tr>
                 <td>Clinic &amp; Doctor Directory Privacy</td>
@@ -346,7 +316,7 @@ export default function HomeView({
               <tr>
                 <td>Daily Clinical Quiz &amp; Ask a Mentor</td>
                 <td className="muted">Often restricted to native app</td>
-                <td className="col-highlight"><IconCheckCircle size={15} /> Open in browser + anonymous option</td>
+                <td className="col-highlight"><IconCheckCircle size={15} /> 1-by-1 drill mode + anonymous Q&amp;A</td>
               </tr>
             </tbody>
           </table>

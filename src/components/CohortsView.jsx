@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useDebounce } from '../utils/useDebounce';
-import { PaginationBar, SkeletonCardGrid } from './UiPrimitives';
 import {
   APP_NAME,
   COHORT_TYPES,
@@ -9,9 +7,13 @@ import {
   formatINR,
 } from '../config';
 import { EXAMPLE_COHORTS, LOGBOOK_CASES } from '../data/contentData';
+import { useDebounce } from '../utils/useDebounce';
+import { useBookmarks } from '../utils/useBookmarks';
 import {
   IconAward,
+  IconBookmark,
   IconCalendar,
+  IconCheck,
   IconCheckCircle,
   IconMapPin,
   IconPrinter,
@@ -20,6 +22,24 @@ import {
   IconUsers,
   IconX,
 } from './Icons';
+import { PaginationBar, ProgressRing, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
+
+const OBSERVER_GOALS = [
+  'Single-sitting rotary RCT workflow',
+  'Rubber dam isolation setup',
+  'Zirconia crown prep & scan',
+  'Treatment plan & fee script',
+  'Autoclave & BMW zone flow',
+];
+
+function parseDateStub(scheduleStr, fallbackDays) {
+  if (!scheduleStr) return { top: `${fallbackDays || 2}D`, bottom: 'OPEN' };
+  const m = scheduleStr.match(/(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[^·,]*?(\d{1,2})/i);
+  if (m) return { top: m[1].toUpperCase(), bottom: m[2] };
+  const d = scheduleStr.match(/\b(\d{1,2})\b/);
+  if (d) return { top: `${fallbackDays || 2}D`, bottom: d[1] };
+  return { top: `${fallbackDays || 2}D`, bottom: 'BATCH' };
+}
 
 export default function CohortsView({
   user,
@@ -36,12 +56,31 @@ export default function CohortsView({
 }) {
   const [selectedTag, setSelectedTag] = useState('');
   const [formatFilter, setFormatFilter] = useState('all');
-  const [printMode, setPrintMode] = useState(null); // null | 'logbook' | 'certificate'
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [printMode, setPrintMode] = useState(null);
   const [certName, setCertName] = useState(user?.full_name || '');
   const [certClinic, setCertClinic] = useState('');
   const [certDates, setCertDates] = useState('');
   const [page, setPage] = useState(1);
-  const PAGE_SIZE = 9;
+  const PAGE_SIZE = 8;
+
+  const goalsKey = `dgg_obs_goals_${user?.id || 'guest'}`;
+  const [checkedGoals, setCheckedGoals] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(goalsKey) || '[]'); } catch { return []; }
+  });
+  useEffect(() => {
+    try { setCheckedGoals(JSON.parse(localStorage.getItem(goalsKey) || '[]')); } catch { setCheckedGoals([]); }
+  }, [goalsKey]);
+
+  function toggleGoal(goal) {
+    setCheckedGoals((prev) => {
+      const next = prev.includes(goal) ? prev.filter((g) => g !== goal) : [...prev, goal];
+      try { localStorage.setItem(goalsKey, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }
+
+  const bookmarks = useBookmarks('cohorts', user?.id);
   const debouncedQuery = useDebounce(geoQuery, 300);
 
   const liveCohorts = useMemo(
@@ -57,6 +96,7 @@ export default function CohortsView({
     return sourceList.filter((item) => {
       if (user?.role === 'student_intern' && item.listing_type === 'mentorship') return false;
       if (formatFilter !== 'all' && item.listing_type !== formatFilter) return false;
+      if (savedOnly && !bookmarks.isSaved(item.id)) return false;
       if (
         selectedTag &&
         !(item.case_tags || []).includes(selectedTag) &&
@@ -74,34 +114,36 @@ export default function CohortsView({
       }
       return true;
     });
-  }, [sourceList, user, formatFilter, selectedTag, debouncedQuery]);
+  }, [sourceList, user, formatFilter, savedOnly, bookmarks.savedIds, selectedTag, debouncedQuery]);
 
-  useEffect(() => { setPage(1); }, [debouncedQuery, formatFilter, selectedTag]);
+  useEffect(() => { setPage(1); }, [debouncedQuery, formatFilter, selectedTag, savedOnly]);
   const paged = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
 
-  return (
-    <div className="section-stack">
-      <div className="view-hero-bar">
-        <div>
-          <h2 className="view-title">Small-Batch Clinical Immersion Cohorts</h2>
-          <p className="muted">
-            Curated 3–4 observer batches in multi-chair clinics. Shadow real rotary endo, Zirconia, scanners &amp; implants — with a printable logbook &amp; completion certificate.
-          </p>
-        </div>
-        <div className="btn-group">
-          <button className="btn-ghost btn-sm" onClick={() => setPrintMode('logbook')}>
-            <IconPrinter size={15} /> Logbook PDF
-          </button>
-          <button className="btn-ghost btn-sm" onClick={() => setPrintMode('certificate')}>
-            <IconAward size={15} /> Certificate
-          </button>
-          <button className="btn-primary btn-sm" onClick={onHostCohort}>
-            Host a Batch
-          </button>
-        </div>
-      </div>
+  const goalsPct = Math.round((checkedGoals.length / OBSERVER_GOALS.length) * 100);
 
-      {/* Filters */}
+  return (
+    <div className="section-stack tone-scope-emerald">
+      <SectionBanner
+        accent="emerald"
+        motif="tooth"
+        kicker="Batch Pass Schedule"
+        title="Small-Batch Clinical Immersion Cohorts"
+        subtitle="3–4 observer rotations in opt-in multi-chair practices — rotary endo, Zirconia, scanners & implants."
+        actions={
+          <>
+            <button className="btn-banner-ghost btn-sm" onClick={() => setPrintMode('logbook')}>
+              <IconPrinter size={15} /> Logbook PDF
+            </button>
+            <button className="btn-banner-ghost btn-sm" onClick={() => setPrintMode('certificate')}>
+              <IconAward size={15} /> Certificate
+            </button>
+            <button className="btn-banner-primary btn-sm" onClick={onHostCohort}>
+              Host a Batch
+            </button>
+          </>
+        }
+      />
+
       <div className="filter-panel">
         <div className="search-row">
           <div className="search-input-wrap">
@@ -113,11 +155,7 @@ export default function CohortsView({
               onChange={(e) => onGeoQuery(e.target.value)}
             />
           </div>
-          <select
-            className="compact-select"
-            value={formatFilter}
-            onChange={(e) => setFormatFilter(e.target.value)}
-          >
+          <select className="compact-select" value={formatFilter} onChange={(e) => setFormatFilter(e.target.value)}>
             <option value="all">All Formats</option>
             <option value="cohort_2day">2-Day Intensive (₹1,499)</option>
             <option value="cohort_7day">7-Day Immersion (₹2,499)</option>
@@ -125,16 +163,20 @@ export default function CohortsView({
               <option value="mentorship">15-Day Mentorship (₹4,999)</option>
             )}
           </select>
+          <button
+            type="button"
+            className={`btn-ghost btn-sm ${savedOnly ? 'btn-active-tint' : ''}`}
+            onClick={() => setSavedOnly((s) => !s)}
+          >
+            <IconBookmark size={14} filled={savedOnly} /> Saved ({bookmarks.count})
+          </button>
           <button className="btn-ghost" onClick={onRefresh} disabled={loading}>
             <IconRefresh size={15} />
           </button>
         </div>
 
         <div className="chip-scroll">
-          <button
-            className={`chip ${selectedTag === '' ? 'chip-active' : ''}`}
-            onClick={() => setSelectedTag('')}
-          >
+          <button className={`chip ${selectedTag === '' ? 'chip-active' : ''}`} onClick={() => setSelectedTag('')}>
             All Cases
           </button>
           {EQUIPMENT_OPTIONS.map((tag) => (
@@ -149,110 +191,165 @@ export default function CohortsView({
         </div>
       </div>
 
-      {usingSamples && (
-        <div className="banner banner-info banner-flex">
-          <span>
-            <strong>Example Preview Mode:</strong> Showing sample cohort cards so you can preview the layout. They hide automatically once a clinic publishes a live batch.
-          </span>
-          <button className="btn-link" onClick={onToggleSamples}>Hide samples</button>
-        </div>
-      )}
+      <div className="cohorts-split">
+        <div className="cohorts-main-col">
+          {usingSamples && (
+            <div className="banner banner-info banner-flex">
+              <span><strong>Example Preview:</strong> Sample batches hide automatically once real clinics publish.</span>
+              <button className="btn-link" onClick={onToggleSamples}>Hide samples</button>
+            </div>
+          )}
 
-      {!showSamples && liveCohorts.length === 0 && (
-        <div className="banner banner-neutral banner-flex">
-          <span>No live cohorts published yet.</span>
-          <button className="btn-link" onClick={onToggleSamples}>Show example layout</button>
-        </div>
-      )}
+          {!showSamples && liveCohorts.length === 0 && (
+            <div className="banner banner-neutral banner-flex">
+              <span>No live cohorts published yet.</span>
+              <button className="btn-link" onClick={onToggleSamples}>Show example layout</button>
+            </div>
+          )}
 
-      {user?.role === 'student_intern' && (
-        <div className="banner banner-warn">
-          <strong>Intern / Student Scope:</strong> Unregistered observers are limited strictly to chairside observation, case discussions, and model work — no live-patient procedures, diagnosis, or prescriptions.
-        </div>
-      )}
+          {user?.role === 'student_intern' && (
+            <div className="banner banner-warn">
+              <strong>Intern / Student Scope:</strong> Unregistered observers are limited strictly to chairside observation, case discussions, and model work — no live-patient procedures, diagnosis, or prescriptions.
+            </div>
+          )}
 
-      {loading && liveCohorts.length === 0 ? (
-        <SkeletonCardGrid count={4} />
-      ) : (
-      <div className="card-grid">
-        {filtered.length === 0 ? (
-          <div className="empty-card">
-            <IconUsers size={28} className="empty-icon" />
-            <h3>No open cohorts match right now</h3>
-            <p className="muted">Try clearing your area/case filter, or host the first pilot batch from your clinic profile.</p>
-            <button className="btn-primary" onClick={onHostCohort}>Host a Cohort Batch</button>
+          {loading && liveCohorts.length === 0 ? (
+            <SkeletonCardGrid count={3} />
+          ) : filtered.length === 0 ? (
+            <div className="empty-card">
+              <IconUsers size={28} className="empty-icon" />
+              <h3>No open cohorts match right now</h3>
+              <p className="muted">Try clearing your area/case filter, or host the next weekend batch from your clinic profile.</p>
+              <button className="btn-primary" onClick={onHostCohort}>Host a Cohort Batch</button>
+            </div>
+          ) : (
+            <div className="ticket-stack">
+              {paged.map((item) => {
+                const maxSeats = item.max_seats || 4;
+                const taken = item.isDemo ? item.taken_demo || 0 : seatCounts[item.id] || 0;
+                const left = Math.max(0, maxSeats - taken);
+                const tags = item.case_tags?.length ? item.case_tags : item.clinics?.equipment_tags || [];
+                const stub = parseDateStub(item.schedule_dates, item.duration_days);
+                const saved = bookmarks.isSaved(item.id);
+                return (
+                  <article key={item.id} className={`batch-ticket ${item.isDemo ? 'demo-card' : ''}`}>
+                    <div className="ticket-stub">
+                      <span className="stub-top">{stub.top}</span>
+                      <strong className="stub-num tabular">{stub.bottom}</strong>
+                      <span className="stub-tag">{PACKAGE_PRESETS[item.listing_type]?.shortLabel || 'Cohort'}</span>
+                    </div>
+
+                    <div className="ticket-body">
+                      <div className="ticket-head">
+                        <div>
+                          <div className="badge-row">
+                            {item.isDemo && <span className="badge badge-sample">Example Preview</span>}
+                            <span className="badge badge-teal">{item.duration_days || 2} Days</span>
+                          </div>
+                          <h3>{item.title}</h3>
+                        </div>
+                        <button
+                          type="button"
+                          className={`icon-bookmark-btn ${saved ? 'saved' : ''}`}
+                          onClick={() => bookmarks.toggle(item.id)}
+                          title={saved ? 'Remove bookmark' : 'Save batch'}
+                        >
+                          <IconBookmark size={16} filled={saved} />
+                        </button>
+                      </div>
+
+                      <p className="meta-line">
+                        <IconMapPin size={14} />
+                        <span>
+                          <strong>{item.clinics?.clinic_name}</strong>
+                          {item.clinics?.is_verified && (
+                            <span className="verified-inline" title="Verified clinic"><IconCheckCircle size={13} /></span>
+                          )}
+                          {' · '}{item.clinics?.area} ({item.clinics?.pincode})
+                        </span>
+                      </p>
+
+                      {item.schedule_dates && (
+                        <p className="schedule-line"><IconCalendar size={14} /> {item.schedule_dates}</p>
+                      )}
+
+                      <p className="desc">{item.description}</p>
+
+                      {tags.length > 0 && (
+                        <div className="tag-row">
+                          {tags.slice(0, 4).map((t) => (
+                            <span key={t} className="mini-tag">{t}</span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="ticket-footer">
+                        <div className="seat-dots-wrap">
+                          <div className="seat-dots" aria-label={`${taken} of ${maxSeats} confirmed`}>
+                            {Array.from({ length: maxSeats }).map((_, idx) => (
+                              <span key={idx} className={`seat-dot ${idx < taken ? 'filled' : ''}`} />
+                            ))}
+                          </div>
+                          <span className="small muted tabular">
+                            {left > 0 ? `${left} of ${maxSeats} open` : 'Full'} · Confirmed after approval
+                          </span>
+                        </div>
+                        <div className="ticket-cta-col">
+                          <span className="price tabular">{formatINR(item.student_fee)}</span>
+                          <button className="btn-primary btn-sm" disabled={left === 0 || item.isDemo} onClick={() => onApply(item)}>
+                            {item.isDemo ? 'Preview Only' : left === 0 ? 'Full' : 'Reserve Seat'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          <PaginationBar page={page} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
+        </div>
+
+        <aside className="cohorts-rail">
+          <div className="panel-card rail-card">
+            <div className="rail-head">
+              <div>
+                <span className="section-kicker dark">Observer Checklist</span>
+                <h3>What You’ll Track</h3>
+              </div>
+              <ProgressRing value={goalsPct} size={54} stroke={5} />
+            </div>
+            <p className="muted small">Tick off clinical workflows you want to observe during your next batch.</p>
+            <div className="rail-check-list">
+              {OBSERVER_GOALS.map((g) => {
+                const done = checkedGoals.includes(g);
+                return (
+                  <button key={g} type="button" className={`rail-check-item ${done ? 'done' : ''}`} onClick={() => toggleGoal(g)}>
+                    <span className={`check-box ${done ? 'checked' : ''}`}>{done && <IconCheck size={12} />}</span>
+                    <span>{g}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="rail-btn-stack">
+              <button className="btn-ghost btn-sm btn-block" onClick={() => setPrintMode('logbook')}>
+                <IconPrinter size={14} /> Open Logbook Kit
+              </button>
+              <button className="btn-ghost btn-sm btn-block" onClick={() => setPrintMode('certificate')}>
+                <IconAward size={14} /> Preview Certificate
+              </button>
+            </div>
           </div>
-        ) : (
-          paged.map((item) => {
-            const maxSeats = item.max_seats || 4;
-            const taken = item.isDemo ? item.taken_demo || 0 : seatCounts[item.id] || 0;
-            const left = Math.max(0, maxSeats - taken);
-            const pct = Math.min(100, Math.round((taken / maxSeats) * 100));
-            const tags = item.case_tags?.length ? item.case_tags : item.clinics?.equipment_tags || [];
-            return (
-              <article key={item.id} className={`card listing-card ${item.isDemo ? 'demo-card' : ''}`}>
-                <div className="listing-top">
-                  <div className="badge-row">
-                    <span className="badge badge-teal">
-                      {PACKAGE_PRESETS[item.listing_type]?.shortLabel || item.listing_type.replace('_', ' ')}
-                    </span>
-                    {item.isDemo && <span className="badge badge-sample">Example Preview</span>}
-                  </div>
-                  <span className="price">{formatINR(item.student_fee)}</span>
-                </div>
 
-                <h3>{item.title}</h3>
-                <p className="meta-line">
-                  <IconMapPin size={14} />
-                  <span>
-                    <strong>{item.clinics?.clinic_name}</strong>
-                    {item.clinics?.is_verified && (
-                      <span className="verified-inline" title="Verified clinic"><IconCheckCircle size={13} /></span>
-                    )}
-                    {' · '}{item.clinics?.area} ({item.clinics?.pincode})
-                  </span>
-                </p>
-
-                {item.schedule_dates && (
-                  <p className="schedule-line"><IconCalendar size={14} /> {item.schedule_dates}</p>
-                )}
-
-                <p className="desc">{item.description}</p>
-
-                {tags.length > 0 && (
-                  <div className="tag-row">
-                    {tags.slice(0, 4).map((t) => (
-                      <span key={t} className="mini-tag">{t}</span>
-                    ))}
-                  </div>
-                )}
-
-                <div className="seat-meter">
-                  <div className="seat-labels">
-                    <span>{left > 0 ? `${left} of ${maxSeats} seats left` : 'Batch full'}</span>
-                    <span>Confirmed after approval · Max {maxSeats}</span>
-                  </div>
-                  <div className="seat-track">
-                    <div className={`seat-fill ${left === 0 ? 'full' : ''}`} style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-
-                <button
-                  className="btn-primary btn-block"
-                  disabled={left === 0 || item.isDemo}
-                  onClick={() => onApply(item)}
-                >
-                  {item.isDemo ? 'Sample Card — Live Soon' : left === 0 ? 'Waitlist Full' : `Reserve Seat · ${formatINR(item.student_fee)}`}
-                </button>
-              </article>
-            );
-          })
-        )}
+          <div className="panel-card rail-callout">
+            <strong>Own a 2+ Chair Clinic?</strong>
+            <p className="muted small">Host a weekend batch of 3–4 observers on your regular OPD schedule. Payouts stay hidden from students.</p>
+            <button className="btn-primary btn-sm btn-block" onClick={onHostCohort}>Host a Batch</button>
+          </div>
+        </aside>
       </div>
-      )}
-      <PaginationBar page={page} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
 
-      {/* Printable Logbook / Certificate Modal */}
       {printMode && (
         <div className="modal-backdrop" onClick={() => setPrintMode(null)}>
           <div className="modal-card modal-wide print-sheet" onClick={(e) => e.stopPropagation()}>
@@ -283,23 +380,11 @@ export default function CohortsView({
                 </p>
                 <table className="doc-table">
                   <thead>
-                    <tr>
-                      <th>#</th>
-                      <th>Modern Private-Practice Case / Workflow</th>
-                      <th>Observed</th>
-                      <th>Key Takeaway / Notes</th>
-                      <th>Doctor Sign</th>
-                    </tr>
+                    <tr><th>#</th><th>Modern Private-Practice Case / Workflow</th><th>Observed</th><th>Key Takeaway / Notes</th><th>Doctor Sign</th></tr>
                   </thead>
                   <tbody>
                     {LOGBOOK_CASES.map((c, idx) => (
-                      <tr key={c}>
-                        <td>{idx + 1}</td>
-                        <td>{c}</td>
-                        <td className="check-col">☐</td>
-                        <td></td>
-                        <td></td>
-                      </tr>
+                      <tr key={c}><td>{idx + 1}</td><td>{c}</td><td className="check-col">☐</td><td></td><td></td></tr>
                     ))}
                   </tbody>
                 </table>
@@ -320,9 +405,7 @@ export default function CohortsView({
                     <strong>{certClinic || '_______________________'}</strong>
                     {certDates ? ` on ${certDates}` : ''}.
                   </p>
-                  <p className="cert-scope">
-                    (Participation strictly restricted to observation &amp; case discussion per regulatory scope.)
-                  </p>
+                  <p className="cert-scope">(Participation strictly restricted to observation &amp; case discussion per regulatory scope.)</p>
                   <div className="doc-sign-row" style={{ marginTop: 32 }}>
                     <div>Mentor Dentist &amp; Seal<br />_______________________</div>
                     <div>Program Coordinator<br />{APP_NAME}</div>
@@ -332,9 +415,7 @@ export default function CohortsView({
             )}
 
             <div className="modal-actions no-print">
-              <button className="btn-primary" onClick={() => window.print()}>
-                <IconPrinter size={16} /> Print / Save as PDF
-              </button>
+              <button className="btn-primary" onClick={() => window.print()}><IconPrinter size={16} /> Print / Save as PDF</button>
               <button className="btn-ghost" onClick={() => setPrintMode(null)}>Close</button>
             </div>
           </div>

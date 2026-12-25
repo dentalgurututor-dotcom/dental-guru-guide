@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useDebounce } from '../utils/useDebounce';
+import { useBookmarks } from '../utils/useBookmarks';
 import { checkRateLimit } from '../utils/appUtils';
 import { convertFileToWebP } from '../utils/imageWebp';
-import { PaginationBar, SkeletonCardGrid } from './UiPrimitives';
+import { PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
 import { supabase } from '../supabaseClient';
 import {
   MARKET_CATEGORIES,
@@ -13,6 +14,7 @@ import {
 } from '../config';
 import { EXAMPLE_MARKETPLACE } from '../data/contentData';
 import {
+  IconBookmark,
   IconMapPin,
   IconMessageCircle,
   IconPlus,
@@ -35,6 +37,8 @@ export default function MarketView({
   const [catFilter, setCatFilter] = useState('');
   const [query, setQuery] = useState('');
   const [showPost, setShowPost] = useState(false);
+  const [previewItem, setPreviewItem] = useState(null);
+  const bookmarks = useBookmarks('market', user?.id);
 
   const [itemType, setItemType] = useState('sell');
   const [category, setCategory] = useState(MARKET_CATEGORIES[0]);
@@ -142,15 +146,14 @@ export default function MarketView({
 
   return (
     <div className="section-stack">
-      <div className="view-hero-bar">
-        <div>
-          <h2 className="view-title">Used Equipment &amp; Clinic Space Board</h2>
-          <p className="muted">Direct dentist-to-dentist buying, selling &amp; clinic leases — zero listing commission.</p>
-        </div>
-        <button className="btn-primary btn-sm" onClick={() => setShowPost(true)}>
-          <IconPlus size={15} /> Post Listing
-        </button>
-      </div>
+      <SectionBanner
+        accent="slate"
+        motif="grid"
+        kicker="Equipment Exchange"
+        title="Used Equipment & Clinic Space Board"
+        subtitle="Direct dentist-to-dentist chairs, autoclaves, RVG sensors & clinic leases — zero listing commission."
+        actions={<button className="btn-banner-primary btn-sm" onClick={() => setShowPost(true)}><IconPlus size={15} /> Post Listing</button>}
+      />
 
       {!v2Ready && (
         <div className="banner banner-warn">
@@ -231,7 +234,12 @@ export default function MarketView({
                     </span>
                     {m.isDemo && <span className="badge badge-sample">Example Preview</span>}
                   </div>
-                  <span className="price">{m.price > 0 ? `${formatINR(m.price)}${m.item_type === 'rent' ? '/mo' : ''}` : 'Ask Price'}</span>
+                  <div className="badge-row">
+                    <span className="price tabular">{m.price > 0 ? `${formatINR(m.price)}${m.item_type === 'rent' ? '/mo' : ''}` : 'Ask Price'}</span>
+                    <button type="button" className={`icon-bookmark-btn ${bookmarks.isSaved(m.id) ? 'saved' : ''}`} onClick={() => bookmarks.toggle(m.id)} title="Save item">
+                      <IconBookmark size={15} filled={bookmarks.isSaved(m.id)} />
+                    </button>
+                  </div>
                 </div>
                 <h3>{m.title}</h3>
                 <p className="meta-line">
@@ -240,7 +248,7 @@ export default function MarketView({
                 <p className="desc">{m.description}</p>
                 <span className="mini-tag" style={{ alignSelf: 'flex-start' }}>{m.category}</span>
                 {m.isDemo ? (
-                  <button className="btn-ghost btn-block" disabled>Sample Listing</button>
+                  <button className="btn-ghost btn-block" onClick={() => setPreviewItem(m)}>Inspect Details</button>
                 ) : waUrl ? (
                   <a className="btn-primary btn-block" href={waUrl} target="_blank" rel="noopener noreferrer">
                     <IconMessageCircle size={15} /> WhatsApp Seller
@@ -255,6 +263,30 @@ export default function MarketView({
       </div>
       )}
       <PaginationBar page={page} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
+
+      {previewItem && (
+        <div className="modal-backdrop" onClick={() => setPreviewItem(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>{previewItem.title}</h2>
+              <button className="icon-close" onClick={() => setPreviewItem(null)}><IconX size={18} /></button>
+            </div>
+            <div className="form-stack">
+              <div className="badge-row">
+                <span className="badge badge-teal">{previewItem.category}</span>
+                <span className="badge badge-neutral">{previewItem.condition}</span>
+                {previewItem.isDemo && <span className="badge badge-sample">Example Preview</span>}
+              </div>
+              <div className="price tabular" style={{ fontSize: '1.3rem' }}>
+                {previewItem.price > 0 ? `${formatINR(previewItem.price)}${previewItem.item_type === 'rent' ? '/mo' : ''}` : 'Ask Price'}
+              </div>
+              <p className="meta-line"><IconMapPin size={14} /> {previewItem.area}, {previewItem.city || 'Bengaluru'}</p>
+              <p className="desc">{previewItem.description}</p>
+              <button className="btn-ghost btn-block" onClick={() => setPreviewItem(null)}>Close Preview</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showPost && (
         <div className="modal-backdrop" onClick={() => setShowPost(false)}>

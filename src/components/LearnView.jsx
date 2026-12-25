@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { checkRateLimit } from '../utils/appUtils';
-import { EmptyState, PaginationBar, SkeletonRows } from './UiPrimitives';
+import { EmptyState, FdiToothChart, PaginationBar, ProgressRing, SectionBanner, SkeletonRows } from './UiPrimitives';
 import { supabase } from '../supabaseClient';
 import { MENTOR_CATEGORIES, ROLE_LABELS, todayIsoDate } from '../config';
 import {
@@ -15,9 +15,14 @@ import {
   IconFlame,
   IconGraduationCap,
   IconMessageCircle,
+  IconChevronLeft,
+  IconChevronRight,
+  IconCopy,
   IconPrinter,
   IconRefresh,
   IconSend,
+  IconThumbsUp,
+  IconTooth,
 } from './Icons';
 
 const MOD_PROGRESS_PREFIX = 'dgg_assistant_progress_v3_';
@@ -127,6 +132,9 @@ export default function LearnView({
 
   // --- DAILY QUIZ STATE (WITH DIFFICULTY + SHUFFLED OPTIONS) ---
   const [quizMode, setQuizMode] = useState('daily'); // 'daily' | 'all'
+  const [quizLayout, setQuizLayout] = useState('focus');
+  const [focusIdx, setFocusIdx] = useState(0);
+  const [topicFilter, setTopicFilter] = useState('All');
   const [difficulty, setDifficulty] = useState('all'); // 'all' | 'easy' | 'medium' | 'hard'
   const [shuffleSeed, setShuffleSeed] = useState(() => makeDailySeed());
   const [quizPicked, setQuizPicked] = useState({});
@@ -162,10 +170,11 @@ export default function LearnView({
     return c;
   }, []);
 
-  const quizQuestions = useMemo(
-    () => buildQuizSet(CLINICAL_QUIZ_BANK, quizMode, difficulty, shuffleSeed),
-    [quizMode, difficulty, shuffleSeed]
-  );
+  const quizTopics = useMemo(() => ['All', ...Array.from(new Set(CLINICAL_QUIZ_BANK.map((q) => q.topic)))], []);
+  const quizQuestions = useMemo(() => {
+    const filteredBank = topicFilter === 'All' ? CLINICAL_QUIZ_BANK : CLINICAL_QUIZ_BANK.filter((q) => q.topic === topicFilter);
+    return buildQuizSet(filteredBank, quizMode, difficulty, shuffleSeed);
+  }, [quizMode, difficulty, topicFilter, shuffleSeed]);
 
   const answeredCount = quizQuestions.filter((q) => quizPicked[q.id] !== undefined).length;
   const correctCount = quizQuestions.filter((q) => quizPicked[q.id] === q.correctIdx).length;
@@ -187,11 +196,27 @@ export default function LearnView({
     }
   }, [answeredCount, quizMode, quizQuestions.length, correctCount, streakInfo, streakKey]);
 
-  function resetAndShuffle(nextMode = quizMode, nextDiff = difficulty) {
+  function resetAndShuffle(nextMode = quizMode, nextDiff = difficulty, nextTopic = topicFilter) {
     setQuizMode(nextMode);
     setDifficulty(nextDiff);
+    setTopicFilter(nextTopic);
+    setFocusIdx(0);
     setQuizPicked({});
     setShuffleSeed((s) => s + Math.floor(Math.random() * 50) + 13);
+  }
+
+  function toggleUpvote(qId) {
+    setUpvotedQs((prev) => {
+      const next = prev.includes(qId) ? prev.filter((x) => x !== qId) : [...prev, qId];
+      try { localStorage.setItem('dgg_upvotes_v1', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }
+
+  function copyPhrase(text) {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(() => notify('Cue phrase copied!')).catch(() => {});
+    }
   }
 
   // --- ASK A MENTOR STATE ---
@@ -205,6 +230,10 @@ export default function LearnView({
   const [postingReply, setPostingReply] = useState('');
   const [optimisticAnswers, setOptimisticAnswers] = useState({});
   const [mentorPage, setMentorPage] = useState(1);
+  const [readSteps, setReadSteps] = useState({});
+  const [upvotedQs, setUpvotedQs] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('dgg_upvotes_v1') || '[]'); } catch { return []; }
+  });
   const MENTOR_PAGE_SIZE = 8;
 
   const liveQ = mentorQuestions || [];
@@ -309,19 +338,23 @@ export default function LearnView({
 
   return (
     <div className="section-stack">
-      <div className="view-hero-bar">
-        <div>
-          <h2 className="view-title">Learning, Assistant Academy &amp; Mentor Q&amp;A</h2>
-          <p className="muted">Free daily habits and chairside training — all accessible straight from the browser.</p>
-        </div>
-      </div>
+      <SectionBanner
+        accent="indigo"
+        motif="tooth"
+        kicker="Dental Study Studio"
+        title="Assistant Academy, Clinical Drill & Mentor Q&A"
+        subtitle="Multi-language chairside SOPs, focused 1-by-1 MCQ practice & interactive FDI adult tooth chart."
+      />
 
       <div className="subtabs">
         <button className={subTab === 'assistant' ? 'active' : ''} onClick={() => setSubTab('assistant')}>
           <IconGraduationCap size={15} /> Assistant Academy ({completedMods.length}/5)
         </button>
         <button className={subTab === 'quiz' ? 'active' : ''} onClick={() => setSubTab('quiz')}>
-          <IconBrain size={15} /> Daily Clinical Quiz
+          <IconBrain size={15} /> Daily Quiz
+        </button>
+        <button className={subTab === 'fdi' ? 'active' : ''} onClick={() => setSubTab('fdi')}>
+          <IconTooth size={15} /> FDI Tooth Chart
         </button>
         <button className={subTab === 'mentor' ? 'active' : ''} onClick={() => setSubTab('mentor')}>
           <IconMessageCircle size={15} /> Ask a Mentor ({liveQ.length})
@@ -332,14 +365,9 @@ export default function LearnView({
       {subTab === 'assistant' && (
         <div className="academy-layout">
           <aside className="panel-card mod-sidebar">
-            <div className="panel-head-inline">
-              <h3>5 Core SOP Modules</h3>
-              <span className="badge badge-teal">{completedMods.length}/5 Done</span>
-            </div>
-            <div className="progress-block" style={{ margin: '8px 0 12px' }}>
-              <div className="seat-track tall">
-                <div className="seat-fill" style={{ width: `${(completedMods.length / ASSISTANT_MODULES.length) * 100}%` }} />
-              </div>
+            <div className="rail-head" style={{ marginBottom: 12 }}>
+              <div><h3 style={{ margin: 0 }}>5 Core SOPs</h3><span className="muted small">{completedMods.length} of 5 completed</span></div>
+              <ProgressRing value={(completedMods.length / ASSISTANT_MODULES.length) * 100} size={54} stroke={5} color="#4338ca" />
             </div>
             <div className="mod-list">
               {ASSISTANT_MODULES.map((m) => {
@@ -376,11 +404,18 @@ export default function LearnView({
               </div>
             </div>
 
-            <ol className="sop-list">
-              {activeMod.steps.map((s) => (
-                <li key={s}>{s}</li>
-              ))}
-            </ol>
+            <div className="sop-check-stack">
+              {activeMod.steps.map((s, idx) => {
+                const k = `${activeMod.id}_s_${idx}`;
+                const checked = Boolean(readSteps[k]);
+                return (
+                  <button key={s} type="button" className={`sop-step-btn ${checked ? 'done' : ''}`} onClick={() => setReadSteps((p) => ({ ...p, [k]: !p[k] }))}>
+                    <span className="sop-step-num tabular">{checked ? '✓' : idx + 1}</span>
+                    <span>{s}</span>
+                  </button>
+                );
+              })}
+            </div>
 
             <div className="phrase-box">
               <div className="panel-head-inline">
@@ -391,7 +426,7 @@ export default function LearnView({
                   <button className={lang === 'hi' ? 'active' : ''} onClick={() => setLang('hi')}>हिन्दी</button>
                 </div>
               </div>
-              <p className="phrase-text">“{activeMod.phrases[lang]}”</p>
+              <div className="phrase-row"><p className="phrase-text">“{activeMod.phrases[lang]}”</p><button type="button" className="btn-ghost btn-sm" onClick={() => copyPhrase(activeMod.phrases[lang])}><IconCopy size={14} /> Copy</button></div>
             </div>
 
             <div className="mod-quiz-box">
@@ -445,18 +480,24 @@ export default function LearnView({
       {subTab === 'quiz' && (
         <div className="section-stack">
           <div className="kpi-row">
-            <div className="kpi-card kpi-dark">
+            <div className="kpi-card kpi-indigo-dark">
               <span><IconFlame size={15} /> Daily Streak</span>
-              <strong>{streakInfo.streak} day{streakInfo.streak === 1 ? '' : 's'}</strong>
-              <small>Best daily score: {streakInfo.bestScore || 0}/5</small>
+              <strong className="tabular">{streakInfo.streak} day{streakInfo.streak === 1 ? '' : 's'}</strong>
+              <div className="streak-dots" aria-label="7-day streak">
+                {Array.from({ length: 7 }).map((_, i) => (
+                  <span key={i} className={`streak-dot ${i < Math.min(7, streakInfo.streak || 0) ? 'lit' : ''}`} />
+                ))}
+              </div>
             </div>
-            <div className="kpi-card kpi-emerald">
-              <span>Current Session Score</span>
-              <strong>{correctCount} / {answeredCount}</strong>
-              <small>
-                {difficulty === 'all' ? 'Mixed levels' : DIFFICULTY_META[difficulty]?.label} ·{' '}
-                {quizMode === 'daily' ? `${quizQuestions.length}-Q daily drill` : `${quizQuestions.length}-Q practice set`}
-              </small>
+            <div className="kpi-card kpi-teal-ring">
+              <div className="ring-title-group">
+                <ProgressRing value={answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0} size={62} stroke={6} color="#5eead4" />
+                <div>
+                  <span>Session Accuracy</span>
+                  <strong className="tabular">{correctCount} / {answeredCount}</strong>
+                  <small>{difficulty === 'all' ? 'Mixed levels' : DIFFICULTY_META[difficulty]?.label} · {quizQuestions.length} Qs</small>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -464,102 +505,136 @@ export default function LearnView({
             <div className="quiz-control-group">
               <span className="control-label">Difficulty</span>
               <div className="lang-pills">
-                <button
-                  className={difficulty === 'all' ? 'active' : ''}
-                  onClick={() => resetAndShuffle(quizMode, 'all')}
-                >
-                  All ({quizCounts.all})
-                </button>
-                <button
-                  className={`pill-diff-easy ${difficulty === 'easy' ? 'active' : ''}`}
-                  onClick={() => resetAndShuffle(quizMode, 'easy')}
-                >
-                  Easy ({quizCounts.easy})
-                </button>
-                <button
-                  className={`pill-diff-medium ${difficulty === 'medium' ? 'active' : ''}`}
-                  onClick={() => resetAndShuffle(quizMode, 'medium')}
-                >
-                  Medium ({quizCounts.medium})
-                </button>
-                <button
-                  className={`pill-diff-hard ${difficulty === 'hard' ? 'active' : ''}`}
-                  onClick={() => resetAndShuffle(quizMode, 'hard')}
-                >
-                  Hard ({quizCounts.hard})
-                </button>
+                <button className={difficulty === 'all' ? 'active' : ''} onClick={() => resetAndShuffle(quizMode, 'all')}>All ({quizCounts.all})</button>
+                <button className={`pill-diff-easy ${difficulty === 'easy' ? 'active' : ''}`} onClick={() => resetAndShuffle(quizMode, 'easy')}>Easy ({quizCounts.easy})</button>
+                <button className={`pill-diff-medium ${difficulty === 'medium' ? 'active' : ''}`} onClick={() => resetAndShuffle(quizMode, 'medium')}>Medium ({quizCounts.medium})</button>
+                <button className={`pill-diff-hard ${difficulty === 'hard' ? 'active' : ''}`} onClick={() => resetAndShuffle(quizMode, 'hard')}>Hard ({quizCounts.hard})</button>
               </div>
             </div>
 
             <div className="quiz-control-actions">
               <div className="lang-pills">
-                <button
-                  className={quizMode === 'daily' ? 'active' : ''}
-                  onClick={() => resetAndShuffle('daily', difficulty)}
-                >
-                  Daily 5
-                </button>
-                <button
-                  className={quizMode === 'all' ? 'active' : ''}
-                  onClick={() => resetAndShuffle('all', difficulty)}
-                >
-                  Full Set ({difficulty === 'all' ? quizCounts.all : quizCounts[difficulty]})
-                </button>
+                <button className={quizLayout === 'focus' ? 'active' : ''} onClick={() => setQuizLayout('focus')}>1-by-1</button>
+                <button className={quizLayout === 'all' ? 'active' : ''} onClick={() => setQuizLayout('all')}>All</button>
               </div>
-              <button className="btn-ghost btn-sm" onClick={() => resetAndShuffle(quizMode, difficulty)}>
-                <IconRefresh size={14} /> Shuffle &amp; Reset
-              </button>
+              <div className="lang-pills">
+                <button className={quizMode === 'daily' ? 'active' : ''} onClick={() => resetAndShuffle('daily', difficulty)}>Daily 5</button>
+                <button className={quizMode === 'all' ? 'active' : ''} onClick={() => resetAndShuffle('all', difficulty)}>Full Set</button>
+              </div>
+              <button className="btn-ghost btn-sm" onClick={() => resetAndShuffle(quizMode, difficulty)}><IconRefresh size={14} /> Shuffle</button>
             </div>
           </div>
 
-          <div className="quiz-stack">
-            {quizQuestions.map((q, idx) => {
-              const userChoice = quizPicked[q.id];
-              const isAnswered = userChoice !== undefined;
-              const dMeta = DIFFICULTY_META[q.difficulty] || DIFFICULTY_META.medium;
-              return (
-                <article key={q.id} className="panel-card">
-                  <div className="badge-row" style={{ marginBottom: 8 }}>
+          <div className="chip-scroll">
+            {quizTopics.map((tp) => (
+              <button key={tp} className={`chip ${topicFilter === tp ? 'chip-active' : ''}`} onClick={() => resetAndShuffle(quizMode, difficulty, tp)}>{tp}</button>
+            ))}
+          </div>
+
+          {quizQuestions.length === 0 ? (
+            <EmptyState icon={IconBrain} title="No questions match this combo" message="Try switching Difficulty back to All or pick another topic." actionLabel="Reset filters" onAction={() => resetAndShuffle('daily', 'all', 'All')} />
+          ) : quizLayout === 'focus' ? (() => {
+            const safeIdx = Math.min(focusIdx, quizQuestions.length - 1);
+            const q = quizQuestions[safeIdx];
+            const userChoice = quizPicked[q.id];
+            const isAnswered = userChoice !== undefined;
+            const dMeta = DIFFICULTY_META[q.difficulty] || DIFFICULTY_META.medium;
+            const progressPct = Math.round(((safeIdx + 1) / quizQuestions.length) * 100);
+            return (
+              <article className="panel-card focus-quiz-card">
+                <div className="seat-track tall" style={{ marginBottom: 14 }}>
+                  <div className="seat-fill indigo-fill" style={{ width: `${progressPct}%` }} />
+                </div>
+                <div className="badge-row" style={{ marginBottom: 10, justifyContent: 'space-between' }}>
+                  <div className="badge-row">
                     <span className="badge badge-teal">{q.topic}</span>
                     <span className={`badge ${dMeta.cls}`}>{dMeta.label}</span>
-                    <span className="muted small">Q{idx + 1}</span>
                   </div>
-                  <h4 style={{ margin: '0 0 12px', lineHeight: 1.45 }}>{q.q}</h4>
-                  <div className="quiz-options">
-                    {q.shuffledOptions.map((opt, oIdx) => {
-                      let cls = 'quiz-opt';
-                      if (isAnswered) {
-                        if (oIdx === q.correctIdx) cls += ' right';
-                        else if (oIdx === userChoice) cls += ' wrong';
-                      }
-                      return (
-                        <button
-                          key={`${q.id}_${oIdx}`}
-                          type="button"
-                          className={cls}
-                          disabled={isAnswered}
-                          onClick={() => setQuizPicked({ ...quizPicked, [q.id]: oIdx })}
-                        >
-                          <span className="opt-letter">{OPTION_LETTERS[oIdx]}</span>
-                          <span>{opt}</span>
-                        </button>
-                      );
-                    })}
+                  <span className="muted small tabular">Question {safeIdx + 1} of {quizQuestions.length}</span>
+                </div>
+                <h3 style={{ margin: '0 0 14px', lineHeight: 1.45 }}>{q.q}</h3>
+                <div className="quiz-options">
+                  {q.shuffledOptions.map((opt, oIdx) => {
+                    let cls = 'quiz-opt';
+                    if (isAnswered) {
+                      if (oIdx === q.correctIdx) cls += ' right';
+                      else if (oIdx === userChoice) cls += ' wrong';
+                    }
+                    return (
+                      <button key={`${q.id}_${oIdx}`} type="button" className={cls} disabled={isAnswered} onClick={() => setQuizPicked({ ...quizPicked, [q.id]: oIdx })}>
+                        <span className="opt-letter">{OPTION_LETTERS[oIdx]}</span>
+                        <span>{opt}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {isAnswered && (
+                  <div className={`quiz-exp ${userChoice === q.correctIdx ? 'good' : 'review'}`}>
+                    <strong>{userChoice === q.correctIdx ? `Correct (${OPTION_LETTERS[q.correctIdx]}) — ` : `Correct answer: ${OPTION_LETTERS[q.correctIdx]} — `}</strong>
+                    {q.exp}
                   </div>
-                  {isAnswered && (
-                    <div className={`quiz-exp ${userChoice === q.correctIdx ? 'good' : 'review'}`}>
-                      <strong>
-                        {userChoice === q.correctIdx
-                          ? `Correct (${OPTION_LETTERS[q.correctIdx]}) — `
-                          : `Correct answer: ${OPTION_LETTERS[q.correctIdx]} — `}
-                      </strong>
-                      {q.exp}
-                    </div>
+                )}
+                <div className="focus-nav-row">
+                  <button className="btn-ghost btn-sm" disabled={safeIdx <= 0} onClick={() => setFocusIdx((i) => Math.max(0, i - 1))}><IconChevronLeft size={15} /> Previous</button>
+                  {safeIdx < quizQuestions.length - 1 ? (
+                    <button className="btn-primary btn-sm" onClick={() => setFocusIdx((i) => Math.min(quizQuestions.length - 1, i + 1))}>Next <IconChevronRight size={15} /></button>
+                  ) : (
+                    <button className="btn-primary btn-sm" onClick={() => resetAndShuffle(quizMode, difficulty)}><IconRefresh size={14} /> New Set</button>
                   )}
-                </article>
-              );
-            })}
+                </div>
+              </article>
+            );
+          })() : (
+            <div className="quiz-stack">
+              {quizQuestions.map((q, idx) => {
+                const userChoice = quizPicked[q.id];
+                const isAnswered = userChoice !== undefined;
+                const dMeta = DIFFICULTY_META[q.difficulty] || DIFFICULTY_META.medium;
+                return (
+                  <article key={q.id} className="panel-card">
+                    <div className="badge-row" style={{ marginBottom: 8 }}>
+                      <span className="badge badge-teal">{q.topic}</span>
+                      <span className={`badge ${dMeta.cls}`}>{dMeta.label}</span>
+                      <span className="muted small">Q{idx + 1}</span>
+                    </div>
+                    <h4 style={{ margin: '0 0 12px', lineHeight: 1.45 }}>{q.q}</h4>
+                    <div className="quiz-options">
+                      {q.shuffledOptions.map((opt, oIdx) => {
+                        let cls = 'quiz-opt';
+                        if (isAnswered) {
+                          if (oIdx === q.correctIdx) cls += ' right';
+                          else if (oIdx === userChoice) cls += ' wrong';
+                        }
+                        return (
+                          <button key={`${q.id}_${oIdx}`} type="button" className={cls} disabled={isAnswered} onClick={() => setQuizPicked({ ...quizPicked, [q.id]: oIdx })}>
+                            <span className="opt-letter">{OPTION_LETTERS[oIdx]}</span>
+                            <span>{opt}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {isAnswered && (
+                      <div className={`quiz-exp ${userChoice === q.correctIdx ? 'good' : 'review'}`}>
+                        <strong>{userChoice === q.correctIdx ? `Correct (${OPTION_LETTERS[q.correctIdx]}) — ` : `Correct answer: ${OPTION_LETTERS[q.correctIdx]} — `}</strong>
+                        {q.exp}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUBTAB: INTERACTIVE FDI TOOTH CHART */}
+      {subTab === 'fdi' && (
+        <div className="panel-card form-stack">
+          <div>
+            <h3 style={{ margin: '0 0 4px' }}>Interactive Adult FDI Tooth Chart (11–48)</h3>
+            <p className="muted small">Tap any tooth to check arch, quadrant, typical root morphology &amp; canal count.</p>
           </div>
+          <FdiToothChart mode="reference" />
         </div>
       )}
 
@@ -633,11 +708,14 @@ export default function LearnView({
           ) : (
           <div className="quiz-stack">
             {pagedQ.map((q) => (
-              <article key={q.id} className={`panel-card ${q.isDemo ? 'demo-card' : ''}`}>
+              <article key={q.id} className={`panel-card mentor-thread ${q.isDemo ? 'demo-card' : ''}`}>
                 <div className="badge-row" style={{ marginBottom: 8 }}>
                   <span className="badge badge-indigo">{q.category}</span>
                   {q.isDemo && <span className="badge badge-sample">Example Preview</span>}
                   <span className="muted small">by {q.author_label}</span>
+                  <button type="button" className={`upvote-btn ${upvotedQs.includes(q.id) ? 'voted' : ''}`} onClick={() => toggleUpvote(q.id)}>
+                    <IconThumbsUp size={13} /> Helpful{upvotedQs.includes(q.id) ? ' · 1' : ''}
+                  </button>
                 </div>
                 <h3 style={{ margin: '0 0 6px' }}>{q.title}</h3>
                 <p className="desc">{q.body}</p>

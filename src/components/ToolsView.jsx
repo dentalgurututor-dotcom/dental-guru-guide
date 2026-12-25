@@ -32,8 +32,10 @@ import {
   IconRefresh,
   IconTag,
   IconTrash,
+  IconTooth,
   IconX,
 } from './Icons';
+import { FdiToothChart, ProgressRing, SectionBanner } from './UiPrimitives';
 
 const CALC_STORAGE_PREFIX = 'dgg_calc_inputs_v3_';
 const CHECK_STORAGE_KEY = 'dgg_checklist_local_v2';
@@ -366,6 +368,8 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
   const [activeTemplate, setActiveTemplate] = useState('postop'); // 'postop' | 'consent' | 'labrx' | 'stock'
   const [printClinicHeader, setPrintClinicHeader] = useState('');
   const [printClinicPhone, setPrintClinicPhone] = useState('');
+  const [checkFilter, setCheckFilter] = useState('all');
+  const [labRxTeeth, setLabRxTeeth] = useState([]);
 
   const packUnlocked =
     packOrder && ['approved', 'paid', 'completed'].includes(String(packOrder.status || '').toLowerCase());
@@ -501,13 +505,30 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
     notify('Pending order cancelled.');
   }
 
+  const overheadSlices = [
+    { label: 'Rent', value: Number(calc.rent || 0), color: '#0b4f3c' },
+    { label: 'Salaries', value: Number(calc.salaries || 0), color: '#0d9488' },
+    { label: 'Utilities', value: Number(calc.utilities || 0), color: '#2563eb' },
+    { label: 'EMIs', value: Number(calc.emis || 0), color: '#d97706' },
+    { label: 'Misc', value: Number(calc.misc || 0), color: '#64748b' },
+    { label: 'Surplus', value: Number(calc.targetSurplus || 0), color: '#10b981' },
+  ];
+  const overheadGrand = Math.max(1, overheadSlices.reduce((s, x) => s + x.value, 0));
+
+  function toggleRxTooth(t) {
+    setLabRxTeeth((prev) => (prev.includes(t.fdi) ? prev.filter((x) => x !== t.fdi) : [...prev, t.fdi].sort()));
+  }
+
   return (
-    <div className="section-stack">
-      <div className="view-hero-bar no-print">
-        <div>
-          <h2 className="view-title">Clinic Operations Suite</h2>
-          <p className="muted">Everyday clinic calculators, compliance logs &amp; printable templates — right inside your browser.</p>
-        </div>
+    <div className="section-stack tone-scope-amber">
+      <div className="no-print">
+        <SectionBanner
+          accent="amber"
+          motif="pulse"
+          kicker="Operatory Economics & Safety"
+          title="Clinic Operations Suite"
+          subtitle="Live break-even sliders, SVG cost breakdown, autoclave/BMW safety ring & EN/ಕನ್ನಡ printable kit."
+        />
       </div>
 
       <div className="subtabs no-print">
@@ -536,11 +557,11 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
             <div className="form-grid-2">
               <label className="input-group">
                 <span>Clinic Rent (₹/mo)</span>
-                <input type="number" min="0" value={calc.rent} onChange={(e) => setCalc({ ...calc, rent: e.target.value })} />
+                <input type="number" min="0" value={calc.rent} onChange={(e) => setCalc({ ...calc, rent: e.target.value })} /><input type="range" min="0" max="200000" step="2500" value={Number(calc.rent || 0)} onChange={(e) => setCalc({ ...calc, rent: e.target.value })} className="clean-slider" />
               </label>
               <label className="input-group">
                 <span>Staff &amp; Associate Pay (₹/mo)</span>
-                <input type="number" min="0" value={calc.salaries} onChange={(e) => setCalc({ ...calc, salaries: e.target.value })} />
+                <input type="number" min="0" value={calc.salaries} onChange={(e) => setCalc({ ...calc, salaries: e.target.value })} /><input type="range" min="0" max="300000" step="5000" value={Number(calc.salaries || 0)} onChange={(e) => setCalc({ ...calc, salaries: e.target.value })} className="clean-slider" />
               </label>
               <label className="input-group">
                 <span>Power, Water, BMW &amp; Software</span>
@@ -556,7 +577,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
               </label>
               <label className="input-group">
                 <span>Target Monthly Surplus (₹/mo)</span>
-                <input type="number" min="0" value={calc.targetSurplus} onChange={(e) => setCalc({ ...calc, targetSurplus: e.target.value })} />
+                <input type="number" min="0" value={calc.targetSurplus} onChange={(e) => setCalc({ ...calc, targetSurplus: e.target.value })} /><input type="range" min="0" max="300000" step="5000" value={Number(calc.targetSurplus || 0)} onChange={(e) => setCalc({ ...calc, targetSurplus: e.target.value })} className="clean-slider" />
               </label>
             </div>
 
@@ -591,6 +612,23 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
                 <span>Target Rate (with Surplus)</span>
                 <strong>{formatINR(Math.round(calcStats.targetHr))}/hr</strong>
                 <small>Incl. {formatINR(calc.targetSurplus)}/mo surplus</small>
+              </div>
+            </div>
+
+            <div className="panel-card cost-breakdown-card">
+              <div className="panel-head-inline" style={{ marginBottom: 8 }}>
+                <h3>Monthly Cost Mix (Incl. Target Surplus)</h3>
+                <strong className="tabular small">{formatINR(overheadGrand)}/mo</strong>
+              </div>
+              <div className="stacked-bar" role="img" aria-label="Monthly overhead breakdown">
+                {overheadSlices.filter((s) => s.value > 0).map((s) => (
+                  <div key={s.label} className="stacked-seg" style={{ width: `${(s.value / overheadGrand) * 100}%`, background: s.color }} title={`${s.label}: ${formatINR(s.value)} (${Math.round((s.value / overheadGrand) * 100)}%)`} />
+                ))}
+              </div>
+              <div className="legend-row">
+                {overheadSlices.map((s) => (
+                  <span key={s.label} className="legend-item"><i style={{ background: s.color }} /> {s.label} <strong>{Math.round((s.value / overheadGrand) * 100)}%</strong></span>
+                ))}
               </div>
             </div>
 
@@ -638,7 +676,14 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
                             )}
                           </td>
                           <td>{formatINR(minFee)}</td>
-                          <td className="fee-strong">{formatINR(targetFee)}</td>
+                          <td className="fee-strong">
+                            <span className="tabular">{formatINR(targetFee)}</span>
+                            <div className="mini-margin-bar" title="Direct cost vs overhead vs surplus">
+                              <span style={{ width: `${Math.min(100, (direct / Math.max(1, targetFee)) * 100)}%`, background: '#d97706' }} />
+                              <span style={{ width: `${Math.min(100, ((chairHr * calcStats.breakEvenHr) / Math.max(1, targetFee)) * 100)}%`, background: '#0b4f3c' }} />
+                              <span style={{ flex: 1, background: '#10b981' }} />
+                            </div>
+                          </td>
                         </tr>
                       );
                     })}
@@ -677,34 +722,23 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
       {/* SUBTAB 2: DAILY OPS CHECKLIST */}
       {subTab === 'checklist' && (
         <div className="section-stack">
-          <div className="panel-card checklist-top">
+          <div className="panel-card checklist-top sticky-check-head">
             <div className="checklist-head-row">
-              <div>
-                <h3>Clinic Safety &amp; Maintenance Log</h3>
-                <p className="muted small">
-                  {syncMode === 'supabase'
-                    ? 'Synced live to Supabase for this account/device.'
-                    : 'Saved in your browser (run supabase_migration_v2.sql to sync across devices).'}
-                </p>
+              <div className="ring-title-group">
+                <ProgressRing value={pctDone} size={58} stroke={6} color="#059669" />
+                <div>
+                  <h3>Clinic Safety &amp; Maintenance Log</h3>
+                  <p className="muted small">{completedCount} of {allItems.length} done · {syncMode === 'supabase' ? 'Synced live' : 'Saved locally'}</p>
+                </div>
               </div>
               <div className="btn-group">
-                <input
-                  type="date"
-                  className="date-input"
-                  value={checkDate}
-                  onChange={(e) => setCheckDate(e.target.value)}
-                />
+                <div className="lang-pills">
+                  <button className={checkFilter === 'all' ? 'active' : ''} onClick={() => setCheckFilter('all')}>All</button>
+                  <button className={checkFilter === 'pending' ? 'active' : ''} onClick={() => setCheckFilter('pending')}>Pending</button>
+                  <button className={checkFilter === 'done' ? 'active' : ''} onClick={() => setCheckFilter('done')}>Done</button>
+                </div>
+                <input type="date" className="date-input" value={checkDate} onChange={(e) => setCheckDate(e.target.value)} />
                 <button className="btn-ghost btn-sm" onClick={resetToday}>Reset</button>
-              </div>
-            </div>
-
-            <div className="progress-block">
-              <div className="seat-labels">
-                <span>{completedCount} of {allItems.length} tasks completed</span>
-                <span>{pctDone}%</span>
-              </div>
-              <div className="seat-track tall">
-                <div className="seat-fill" style={{ width: `${pctDone}%` }} />
               </div>
             </div>
           </div>
@@ -712,9 +746,16 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
           <div className="checklist-grid">
             {Object.entries(groupedItems).map(([cat, items]) => (
               <div key={cat} className="panel-card">
-                <h3 className="cat-heading">{cat}</h3>
+                <div className="cat-head-row">
+                  <h3 className="cat-heading">{cat}</h3>
+                  {cat.includes('Sterilization') && (
+                    <span className="bmw-dots" title="Indian BMW colour-coded bins: Red, Yellow, Blue, White sharps">
+                      <i style={{ background: '#dc2626' }} /><i style={{ background: '#eab308' }} /><i style={{ background: '#2563eb' }} /><i style={{ background: '#ffffff', border: '1px solid #94a3b8' }} />
+                    </span>
+                  )}
+                </div>
                 <div className="check-list">
-                  {items.map((item) => {
+                  {items.filter((it) => checkFilter === 'all' ? true : checkFilter === 'done' ? Boolean(doneMap[it.key]) : !doneMap[it.key]).map((item) => {
                     const checked = Boolean(doneMap[item.key]);
                     return (
                       <div key={item.key} className={`check-item ${checked ? 'done' : ''}`}>
@@ -955,6 +996,13 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
 
                 {activeTemplate === 'labrx' && (
                   <div className="form-stack">
+                    <div className="no-print">
+                      <p className="muted small" style={{ marginBottom: 8 }}>
+                        <IconTooth size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
+                        Click teeth below to auto-fill FDI numbers onto the printable Lab Rx:
+                      </p>
+                      <FdiToothChart mode="picker" selectedFdis={labRxTeeth} onSelectTooth={toggleRxTooth} />
+                    </div>
                     <table className="doc-table">
                       <tbody>
                         <tr>
@@ -962,7 +1010,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
                           <td><strong>Lab Name:</strong> _______________________</td>
                         </tr>
                         <tr>
-                          <td><strong>Tooth Number(s) (FDI):</strong> _______________</td>
+                          <td><strong>Tooth Number(s) (FDI):</strong> {labRxTeeth.length ? labRxTeeth.join(', ') : '_______________'}</td>
                           <td><strong>Shade System &amp; Shade:</strong> _______________</td>
                         </tr>
                         <tr>

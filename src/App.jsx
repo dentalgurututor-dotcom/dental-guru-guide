@@ -35,7 +35,10 @@ import {
   IconHome,
   IconLogOut,
   IconMessageCircle,
+  IconMoon,
+  IconSearch,
   IconShoppingBag,
+  IconSun,
   IconStethoscope,
   IconUser,
   IconX,
@@ -49,6 +52,7 @@ import LearnView from './components/LearnView';
 import MarketView from './components/MarketView';
 import MyClinicView from './components/MyClinicView';
 import AdminView from './components/AdminView';
+import QuickJumpModal from './components/QuickJumpModal';
 
 const STORAGE_KEY = 'dental_guru_guide_session_v3';
 const publicCache = new TTLCache(30000, 20);
@@ -91,6 +95,10 @@ export default function App() {
   const [pendingActionListing, setPendingActionListing] = useState(null);
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const [showQuickJump, setShowQuickJump] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem('dgg_theme_v1') || 'light'; } catch { return 'light'; }
+  });
 
   const [listings, setListings] = useState([]);
   const [clinics, setClinics] = useState([]);
@@ -192,6 +200,13 @@ export default function App() {
   }
 
   useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowQuickJump((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
     const onHash = () => {
       if (window.location.hash === '#admin') setTab('admin');
     };
@@ -202,10 +217,16 @@ export default function App() {
     };
     window.addEventListener('beforeinstallprompt', onInstall);
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('hashchange', onHash);
       window.removeEventListener('beforeinstallprompt', onInstall);
     };
   }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try { localStorage.setItem('dgg_theme_v1', theme); } catch {}
+  }, [theme]);
 
   useEffect(() => {
     if (isSupabaseConfigured) loadPublicData();
@@ -845,7 +866,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-tab={tab}>
       {toast && <div className={`toast toast-${toast.type}`}>{toast.msg}</div>}
 
       <header className="topbar no-print">
@@ -879,6 +900,15 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         )}
 
         <div className="topbar-actions">
+          {user && (
+            <button className="btn-ghost btn-sm cmd-trigger" onClick={() => setShowQuickJump(true)} title="Quick jump (Ctrl+K)">
+              <IconSearch size={14} />
+              <span className="hide-xs kbd-hint">Ctrl K</span>
+            </button>
+          )}
+          <button className="btn-ghost btn-sm icon-only-btn" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} title={theme === 'dark' ? 'Light Mode' : 'Dark Mode'} aria-label="Toggle theme">
+            {theme === 'dark' ? <IconSun size={15} /> : <IconMoon size={15} />}
+          </button>
           <button className="btn-ghost btn-sm" onClick={handleInstallApp} title="Install App">
             <IconDownload size={14} />
             <span className="hide-xs">Install App</span>
@@ -1400,6 +1430,10 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             </form>
           </div>
         </div>
+      )}
+
+      {showQuickJump && (
+        <QuickJumpModal user={user} onClose={() => setShowQuickJump(false)} onNavigate={navigate} />
       )}
 
       {showInstallModal && (

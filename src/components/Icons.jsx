@@ -184,3 +184,53 @@ export const IconTag = (p) => (
 export const IconTrendingUp = (p) => (
   <Svg {...p}><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></Svg>
 );
+
+
+export const IconTooth = (p) => (
+  <Svg {...p}><path d="M12 5.5c-1.8 0-3.2-1.5-5-1C4.5 5.2 4 8.2 4.8 11.4c.6 2.5 1.3 4.1 1.7 6.8.3 1.8 1.9 1.8 2.5-.2.5-1.6 1.2-3.5 3-3.5s2.5 1.9 3 3.5c.6 2 2.2 2 2.5.2.4-2.7 1.1-4.3 1.7-6.8C20 8.2 19.5 5.2 17 4.5c-1.8-.5-3.2 1-5 1Z" /></Svg>
+);
+
+export const IconBookmark = ({ filled = false, ...p }) => (
+  <svg
+    width={p.size || 18}
+    height={p.size || 18}
+    viewBox="0 0 24 24"
+    fill={filled ? 'currentColor' : 'none'}
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={p.className || ''}
+    aria-hidden="true"
+  >
+    <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
+  </svg>
+);
+
+export const IconCopy = (p) => (
+  <Svg {...p}><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></Svg>
+);
+
+export const IconThumbsUp = (p) => (
+  <Svg {...p}><path d="M7 10v12" /><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" /></Svg>
+);
+
+export const IconSun = (p) => (
+  <Svg {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></Svg>
+);
+
+export const IconMoon = (p) => (
+  <Svg {...p}><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></Svg>
+);
+
+export const IconChevronLeft = (p) => (
+  <Svg {...p}><polyline points="15 18 9 12 15 6" /></Svg>
+);
+
+export const IconChevronRight = (p) => (
+  <Svg {...p}><polyline points="9 18 15 12 9 6" /></Svg>
+);
+
+export const IconChair = (p) => (
+  <Svg {...p}><path d="M6 19v2M18 19v2M5 13h14a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2Z" /><path d="M6 13V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v7" /></Svg>
+);

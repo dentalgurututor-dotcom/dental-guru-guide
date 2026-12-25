@@ -8,6 +8,7 @@ import {
   normalizePhone,
 } from '../config';
 import { IconCheckCircle, IconPlus } from './Icons';
+import { SectionBanner } from './UiPrimitives';
 
 export default function MyClinicView({ user, myClinic, seatCounts = {}, monetizationReady, onClinicSaved, onListingCreated, notify }) {
   const [clinicName, setClinicName] = useState('');
@@ -135,8 +136,37 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     onListingCreated(preset.isJob ? 'jobs' : 'cohorts');
   }
 
+  const step1Done = Boolean(myClinic);
+  const step2Done = Boolean(myClinic?.is_verified);
+  const step3Done = myListings.length > 0;
+
   return (
-    <div className="section-stack">
+    <div className="section-stack tone-scope-emerald">
+      <SectionBanner
+        accent="emerald"
+        motif="grid"
+        kicker="Host Clinic Portal"
+        title={myClinic ? myClinic.clinic_name : 'Set Up Your Host Clinic'}
+        subtitle="Manage observer batches, host payouts & local dental hiring from one desk."
+      />
+
+      <div className="stepper-card">
+        <div className={`stepper-step ${step1Done ? 'done' : 'active'}`}>
+          <span className="step-num">{step1Done ? '✓' : '1'}</span>
+          <div><strong>Clinic Profile</strong><small>{step1Done ? 'Submitted' : 'Add details below'}</small></div>
+        </div>
+        <div className="step-connector" />
+        <div className={`stepper-step ${step2Done ? 'done' : step1Done ? 'active' : ''}`}>
+          <span className="step-num">{step2Done ? '✓' : '2'}</span>
+          <div><strong>Admin Verified</strong><small>{step2Done ? 'Verified opt-in' : 'Pending check'}</small></div>
+        </div>
+        <div className="step-connector" />
+        <div className={`stepper-step ${step3Done ? 'done' : step1Done ? 'active' : ''}`}>
+          <span className="step-num">{step3Done ? '✓' : '3'}</span>
+          <div><strong>First Listing</strong><small>{step3Done ? `${myListings.length} published` : 'Publish batch/job'}</small></div>
+        </div>
+      </div>
+
       <div className="panel-card">
         {!myClinic ? (
           <form onSubmit={handleCreateClinic} className="form-stack">
