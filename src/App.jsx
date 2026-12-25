@@ -120,6 +120,17 @@ export default function App() {
   const [otpSent, setOtpSent] = useState(false);
   const [otpBusy, setOtpBusy] = useState(false);
 
+  // Recovery Email & Forgot Password state
+  const [email, setEmail] = useState('');
+  const [legacyUserNeedingEmail, setLegacyUserNeedingEmail] = useState(null);
+  const [linkEmailInput, setLinkEmailInput] = useState('');
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotOtp, setForgotOtp] = useState('');
+  const [forgotStep, setForgotStep] = useState('email'); // 'email' | 'otp' | 'new_password'
+  const [forgotProfile, setForgotProfile] = useState(null);
+  const [forgotNewPw, setForgotNewPw] = useState('');
+  const [forgotBusy, setForgotBusy] = useState(false);
+
   const [activeListing, setActiveListing] = useState(null);
   const [bookingNote, setBookingNote] = useState('');
   const [submittingBooking, setSubmittingBooking] = useState(false);
@@ -340,6 +351,12 @@ export default function App() {
     setPassword('');
     setLegacyUserNeedingPw(null);
     setNewLegacyPw('');
+    setLegacyUserNeedingEmail(null);
+    setLinkEmailInput('');
+    setForgotStep('email');
+    setForgotOtp('');
+    setForgotNewPw('');
+    setForgotProfile(null);
     if (pendingActionListing) {
       setActiveListing(pendingActionListing);
       setPendingActionListing(null);
@@ -384,6 +401,12 @@ export default function App() {
       notify('Incorrect password. Please try again.', 'error');
       return;
     }
+    if (!data.email) {
+      setLegacyUserNeedingEmail(data);
+      setLinkEmailInput('');
+      notify('Add a recovery email so you can reset your password anytime.');
+      return;
+    }
     notify(`Welcome back, ${data.full_name}`);
     finishAuthRedirect(data);
   }
@@ -420,6 +443,11 @@ export default function App() {
       notify('Enter a valid 10-digit Indian mobile number (starts with 6–9).', 'error');
       return;
     }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      notify('Enter a valid recovery email address.', 'error');
+      return;
+    }
     if (password.length < 6) {
       notify('Password must be at least 6 characters.', 'error');
       return;
@@ -438,6 +466,7 @@ export default function App() {
     const payload = {
       full_name: fullName.trim(),
       phone: cleanPhone,
+      email: cleanEmail,
       role,
       area: area.trim(),
       pincode: pincode.trim(),
@@ -460,9 +489,14 @@ export default function App() {
 
     const { data, error } = await supabase.from('profiles').insert([payload]).select().single();
     if (error) {
-      if (String(error.message).toLowerCase().includes('password_hash')) {
+      const msgLow = String(error.message).toLowerCase();
+      if (msgLow.includes('email') && (msgLow.includes('column') || msgLow.includes('schema cache'))) {
+        notify('Run supabase_migration_v5_email_recovery.sql in Supabase first.', 'error');
+      } else if (msgLow.includes('password_hash')) {
         notify('Run supabase_migration_v4_fixes.sql in Supabase first.', 'error');
-      } else if (String(error.message).toLowerCase().includes('unique') || error.code === '23505') {
+      } else if (msgLow.includes('email') && (msgLow.includes('unique') || error.code === '23505')) {
+        notify('This email is already linked to another account. Use Login or Forgot password.', 'error');
+      } else if (msgLow.includes('unique') || error.code === '23505') {
         notify('This mobile number is already registered. Switch to Login.', 'error');
       } else {
         notify(`Signup error: ${error.message}`, 'error');
@@ -507,6 +541,132 @@ export default function App() {
     setOtpCode('');
     setAuthMode('login');
     notify('Email verified! Sign in with your mobile & password.');
+  }
+
+  async function handleSaveLegacyEmail(e) {
+    e.preventDefault();
+    const cleanEmail = linkEmailInput.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      notify('Enter a valid email address.', 'error');
+      return;
+    }
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({ email: cleanEmail })
+      .eq('id', legacyUserNeedingEmail.id)
+      .select()
+      .single();
+    if (error) {
+      const msgLow = String(error.message).toLowerCase();
+      if (msgLow.includes('email') && (msgLow.includes('column') || msgLow.includes('schema cache'))) {
+        notify('Run supabase_migration_v5_email_recovery.sql in Supabase first.', 'error');
+      } else if (error.code === '23505' || msgLow.includes('unique')) {
+        notify('This email is already linked to another account.', 'error');
+      } else {
+        notify(`Could not save email: ${error.message}`, 'error');
+      }
+      return;
+    }
+    notify('Recovery email saved!');
+    finishAuthRedirect(data);
+  }
+
+  async function handleForgotSendOtp(e) {
+    e.preventDefault();
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      notify('Enter a valid recovery email address.', 'error');
+      return;
+    }
+    setForgotBusy(true);
+    const { data: prof, error: lookupErr } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+
+    if (lookupErr) {
+      setForgotBusy(false);
+      const msgLow = String(lookupErr.message).toLowerCase();
+      if (msgLow.includes('email') && (msgLow.includes('column') || msgLow.includes('schema cache'))) {
+        notify('Run supabase_migration_v5_email_recovery.sql in Supabase first.', 'error');
+      } else {
+        notify(`Lookup error: ${lookupErr.message}`, 'error');
+      }
+      return;
+    }
+    if (!prof) {
+      setForgotBusy(false);
+      notify('No account found with that recovery email. Contact Admin if your email was not linked yet.', 'error');
+      return;
+    }
+
+    const { error: otpErr } = await supabase.auth.signInWithOtp({ email: cleanEmail });
+    setForgotBusy(false);
+    if (otpErr) {
+      notify(`Could not send OTP: ${otpErr.message}`, 'error');
+      return;
+    }
+    setForgotProfile(prof);
+    setForgotStep('otp');
+    notify('Recovery OTP sent. Check your email inbox or spam.');
+  }
+
+  async function handleForgotVerifyOtp(e) {
+    e.preventDefault();
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    const token = forgotOtp.trim().replace(/\D/g, '');
+    if (token.length < 6 || token.length > 8) {
+      notify('Enter the 6 to 8 digit OTP code from your email.', 'error');
+      return;
+    }
+    setForgotBusy(true);
+    const { error } = await supabase.auth.verifyOtp({ email: cleanEmail, token, type: 'email' });
+    setForgotBusy(false);
+    if (error) {
+      notify(`Invalid or expired OTP: ${error.message}`, 'error');
+      return;
+    }
+    setForgotStep('new_password');
+    notify('Email verified! Enter your new password.');
+  }
+
+  async function handleForgotSavePassword(e) {
+    e.preventDefault();
+    if (!forgotProfile?.id) {
+      notify('Please restart password recovery.', 'error');
+      setForgotStep('email');
+      return;
+    }
+    if (forgotNewPw.length < 6) {
+      notify('Password must be at least 6 characters.', 'error');
+      return;
+    }
+    setForgotBusy(true);
+    const hashed = await hashPassword(forgotNewPw);
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({ password_hash: hashed })
+      .eq('id', forgotProfile.id)
+      .select()
+      .single();
+    setForgotBusy(false);
+    if (error) {
+      notify(`Could not update password: ${error.message}`, 'error');
+      return;
+    }
+    notify('Password reset! Logged in.');
+    finishAuthRedirect(data);
+  }
+
+  function openForgotMode() {
+    setAuthMode('forgot');
+    setForgotStep('email');
+    setForgotOtp('');
+    setForgotNewPw('');
+    setForgotProfile(null);
+    setLegacyUserNeedingPw(null);
+    setLegacyUserNeedingEmail(null);
   }
 
   function openRoleSignup(selectedRole) {
@@ -675,6 +835,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 onClick={() => {
                   setAuthMode('login');
                   setLegacyUserNeedingPw(null);
+                  setLegacyUserNeedingEmail(null);
                   setShowAuthModal(true);
                 }}
               >
@@ -685,6 +846,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 onClick={() => {
                   setAuthMode('register');
                   setLegacyUserNeedingPw(null);
+                  setLegacyUserNeedingEmail(null);
                   setShowAuthModal(true);
                 }}
               >
@@ -942,22 +1104,101 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         <div className="modal-backdrop" onClick={() => setShowAuthModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <h2>{authMode === 'login' ? 'Login' : authMode === 'email_otp' ? 'Email OTP' : `Join ${APP_NAME}`}</h2>
+              <h2>{authMode === 'login' ? 'Login' : authMode === 'forgot' ? 'Reset Password' : authMode === 'email_otp' ? 'Email OTP' : `Join ${APP_NAME}`}</h2>
               <button className="icon-close" onClick={() => setShowAuthModal(false)}><IconX size={18} /></button>
             </div>
 
             <div className="subtabs" style={{ marginBottom: 12 }}>
-              <button className={authMode === 'register' ? 'active' : ''} onClick={() => { setAuthMode('register'); setLegacyUserNeedingPw(null); }}>Sign Up</button>
-              <button className={authMode === 'login' ? 'active' : ''} onClick={() => { setAuthMode('login'); setLegacyUserNeedingPw(null); }}>Login</button>
-              <button className={authMode === 'email_otp' ? 'active' : ''} onClick={() => { setAuthMode('email_otp'); setLegacyUserNeedingPw(null); }}>Email OTP</button>
+              <button className={authMode === 'register' ? 'active' : ''} onClick={() => { setAuthMode('register'); setLegacyUserNeedingPw(null); setLegacyUserNeedingEmail(null); }}>Sign Up</button>
+              <button className={authMode === 'login' || authMode === 'forgot' ? 'active' : ''} onClick={() => { setAuthMode('login'); setLegacyUserNeedingPw(null); setLegacyUserNeedingEmail(null); }}>Login</button>
+              <button className={authMode === 'email_otp' ? 'active' : ''} onClick={() => { setAuthMode('email_otp'); setLegacyUserNeedingPw(null); setLegacyUserNeedingEmail(null); }}>Email OTP</button>
             </div>
 
-            {authMode === 'login' && !legacyUserNeedingPw && (
+            {authMode === 'login' && !legacyUserNeedingPw && !legacyUserNeedingEmail && (
               <form onSubmit={handleLogin} className="form-stack">
                 <input type="tel" placeholder="10-digit WhatsApp Mobile Number" value={phone} onChange={(e) => setPhone(e.target.value)} required />
                 <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
                 <button type="submit" className="btn-primary btn-block">Login</button>
+                <div className="auth-link-row">
+                  <button type="button" className="btn-link" onClick={openForgotMode}>
+                    Forgot password?
+                  </button>
+                </div>
               </form>
+            )}
+
+            {authMode === 'login' && legacyUserNeedingEmail && (
+              <form onSubmit={handleSaveLegacyEmail} className="form-stack">
+                <p className="muted small">
+                  Hi <strong>{legacyUserNeedingEmail.full_name}</strong> — add a recovery email so you can reset your password via Email OTP if you ever forget it.
+                </p>
+                <input type="email" placeholder="Recovery Email Address" value={linkEmailInput} onChange={(e) => setLinkEmailInput(e.target.value)} required />
+                <button type="submit" className="btn-primary btn-block">Save Recovery Email</button>
+                <div className="auth-link-row">
+                  <button type="button" className="btn-link" onClick={() => finishAuthRedirect(legacyUserNeedingEmail)}>
+                    Skip for now
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {authMode === 'forgot' && (
+              <div className="form-stack">
+                {forgotStep === 'email' && (
+                  <form onSubmit={handleForgotSendOtp} className="form-stack">
+                    <p className="muted small">Enter the recovery email linked to your account. We will send a 6–8 digit OTP.</p>
+                    <input type="email" placeholder="Registered Recovery Email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} required />
+                    <button type="submit" className="btn-primary btn-block" disabled={forgotBusy}>
+                      {forgotBusy ? 'Sending OTP...' : 'Send Recovery OTP'}
+                    </button>
+                  </form>
+                )}
+
+                {forgotStep === 'otp' && (
+                  <form onSubmit={handleForgotVerifyOtp} className="form-stack">
+                    <p className="muted small">Enter the 6–8 digit code sent to <strong>{forgotEmail}</strong>.</p>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      minLength={6}
+                      maxLength={8}
+                      placeholder="6–8 digit OTP code"
+                      value={forgotOtp}
+                      onChange={(e) => setForgotOtp(e.target.value)}
+                      required
+                    />
+                    <button type="submit" className="btn-primary btn-block" disabled={forgotBusy}>
+                      {forgotBusy ? 'Verifying...' : 'Verify OTP'}
+                    </button>
+                    <div className="auth-link-row" style={{ justifyContent: 'space-between' }}>
+                      <button type="button" className="btn-link" onClick={() => { setForgotStep('email'); setForgotOtp(''); }}>
+                        Change email
+                      </button>
+                      <button type="button" className="btn-link" disabled={forgotBusy} onClick={handleForgotSendOtp}>
+                        Resend OTP
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {forgotStep === 'new_password' && (
+                  <form onSubmit={handleForgotSavePassword} className="form-stack">
+                    <p className="muted small">
+                      Email verified for <strong>{forgotProfile?.full_name}</strong>. Set your new password below.
+                    </p>
+                    <input type="password" minLength={6} placeholder="New Password (min 6 chars)" value={forgotNewPw} onChange={(e) => setForgotNewPw(e.target.value)} required />
+                    <button type="submit" className="btn-primary btn-block" disabled={forgotBusy}>
+                      {forgotBusy ? 'Saving...' : 'Save New Password & Login'}
+                    </button>
+                  </form>
+                )}
+
+                <div className="auth-link-row">
+                  <button type="button" className="btn-link" onClick={() => setAuthMode('login')}>
+                    Back to Login
+                  </button>
+                </div>
+              </div>
             )}
 
             {authMode === 'login' && legacyUserNeedingPw && (
@@ -1001,6 +1242,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
               <form onSubmit={handleRegister} className="form-stack">
                 <input placeholder="Full Name (e.g. Dr. Aditi Rao)" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
                 <input type="tel" placeholder="10-digit WhatsApp Mobile Number" value={phone} onChange={(e) => setPhone(e.target.value)} required />
+                <input type="email" placeholder="Recovery Email Address (for Forgot Password)" value={email} onChange={(e) => setEmail(e.target.value)} required />
                 <input type="password" minLength={6} placeholder="Create Password (min 6 chars)" value={password} onChange={(e) => setPassword(e.target.value)} required />
                 <select value={role} onChange={(e) => setRole(e.target.value)}>
                   <option value="student_intern">Final-Year / Intern (Observership Cohorts Only)</option>

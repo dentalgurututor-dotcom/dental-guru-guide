@@ -189,8 +189,8 @@ export default function AdminView({
             onClick={() =>
               downloadCsv(
                 'dental-guru-profiles.csv',
-                ['Name', 'Role', 'Phone', 'RegNo', 'Specialty', 'Area', 'Pincode', 'Verified'],
-                profiles.map((p) => [p.full_name, p.role, p.phone, p.reg_number, p.specialty || '', p.area, p.pincode, p.is_verified])
+                ['Name', 'Email', 'Role', 'Phone', 'RegNo', 'Specialty', 'Area', 'Pincode', 'Verified'],
+                profiles.map((p) => [p.full_name, p.email || '', p.role, p.phone, p.reg_number, p.specialty || '', p.area, p.pincode, p.is_verified])
               )
             }
           >
@@ -402,7 +402,7 @@ export default function AdminView({
             <tbody>
               {profiles.map((p) => (
                 <tr key={p.id}>
-                  <td><strong>{p.full_name}</strong>{p.specialty && <div className="muted small">{p.specialty}</div>}</td>
+                  <td><strong>{p.full_name}</strong>{p.email && <div className="muted small">{p.email}</div>}{p.specialty && <div className="muted small">{p.specialty}</div>}</td>
                   <td>{ROLE_LABELS[p.role] || p.role}</td>
                   <td>{p.phone}</td>
                   <td>

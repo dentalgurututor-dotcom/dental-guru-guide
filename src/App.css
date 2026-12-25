@@ -1447,3 +1447,5 @@ th { background: #f8fafc; color: #475569; font-weight: 700; font-size: 0.74rem; 
 .payout-grid span { font-size: 0.74rem; color: var(--muted); font-weight: 600; }
 .payout-grid strong { font-family: var(--font-display); font-size: 1.15rem; color: var(--brand); }
 .payout-grid small { font-size: 0.72rem; color: #475569; }
+
+.auth-link-row { display: flex; justify-content: center; gap: 12px; padding-top: 2px; }
