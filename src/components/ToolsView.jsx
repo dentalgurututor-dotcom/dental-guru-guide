@@ -1,20 +1,44 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../supabaseClient';
-import { formatINR, isMissingTableError, todayIsoDate } from '../config';
+import {
+  APP_NAME,
+  LAB_SPONSOR_CONFIG,
+  ORGANIZER_WHATSAPP,
+  SURVIVAL_PACK_CONFIG,
+  buildWhatsAppUrl,
+  formatINR,
+  hasValidOrganizerWhatsApp,
+  isMissingTableError,
+  normalizePhone,
+  todayIsoDate,
+} from '../config';
 import { DEFAULT_CHECKLIST_ITEMS } from '../data/contentData';
+import {
+  CONSENT_TEMPLATES,
+  POST_OP_SHEETS,
+  REORDER_STOCK_TEMPLATE,
+} from '../data/survivalPackData';
 import {
   IconCalculator,
   IconCheck,
+  IconCheckCircle,
   IconClipboardCheck,
+  IconFileText,
+  IconLock,
+  IconMessageCircle,
   IconPlus,
+  IconPrinter,
   IconRefresh,
+  IconTag,
   IconTrash,
+  IconX,
 } from './Icons';
 
-const CALC_STORAGE_KEY = 'dgg_calc_inputs_v2';
+const CALC_STORAGE_PREFIX = 'dgg_calc_inputs_v3_';
 const CHECK_STORAGE_KEY = 'dgg_checklist_local_v2';
-const CUSTOM_TASKS_KEY = 'dgg_checklist_custom_v2';
+const CUSTOM_TASKS_PREFIX = 'dgg_checklist_custom_v3_';
 const DEVICE_KEY_STORAGE = 'dgg_device_owner_key_v2';
+const PACK_ORDER_PREFIX = 'dgg_survival_pack_order_v3_';
 
 const DEFAULT_CALC = {
   rent: 35000,
@@ -50,7 +74,12 @@ function getDeviceKey() {
   }
 }
 
-export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notify }) {
+export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monetizationReady, notify }) {
+  const userScope = user?.id || 'guest';
+  const calcKey = `${CALC_STORAGE_PREFIX}${userScope}`;
+  const customTasksKey = `${CUSTOM_TASKS_PREFIX}${userScope}`;
+  const packOrderKey = `${PACK_ORDER_PREFIX}${userScope}`;
+  const lastCalcKeyRef = useRef(calcKey);
   const [subTab, setSubTab] = useState(initialSubTab || 'calc');
 
   useEffect(() => {
@@ -60,7 +89,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
   // --- COST CALCULATOR STATE ---
   const [calc, setCalc] = useState(() => {
     try {
-      const saved = localStorage.getItem(CALC_STORAGE_KEY);
+      const saved = localStorage.getItem(calcKey);
       return saved ? { ...DEFAULT_CALC, ...JSON.parse(saved) } : DEFAULT_CALC;
     } catch {
       return DEFAULT_CALC;
@@ -69,10 +98,13 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
   const [labOverrides, setLabOverrides] = useState({});
 
   useEffect(() => {
+    if (lastCalcKeyRef.current !== calcKey) {
+      return;
+    }
     try {
-      localStorage.setItem(CALC_STORAGE_KEY, JSON.stringify(calc));
+      localStorage.setItem(calcKey, JSON.stringify(calc));
     } catch {}
-  }, [calc]);
+  }, [calc, calcKey]);
 
   const calcStats = useMemo(() => {
     const fixed =
@@ -90,12 +122,69 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
     return { fixed, totalHours, breakEvenHr, targetHr };
   }, [calc]);
 
+  // --- LAB QUOTE SPONSOR MODAL ---
+  const [showLabModal, setShowLabModal] = useState(false);
+  const [labName, setLabName] = useState(user?.full_name || '');
+  const [labClinic, setLabClinic] = useState('');
+  const [labPhone, setLabPhone] = useState(user?.phone || '');
+  const [labArea, setLabArea] = useState(user?.area || '');
+  const [labVolume, setLabVolume] = useState(LAB_SPONSOR_CONFIG.monthlyVolumes[1]);
+  const [labWorks, setLabWorks] = useState(['Monolithic Zirconia', 'E-max / Veneers']);
+  const [submittingLab, setSubmittingLab] = useState(false);
+
+  function toggleLabWork(w) {
+    setLabWorks((prev) => (prev.includes(w) ? prev.filter((x) => x !== w) : [...prev, w]));
+  }
+
+  async function submitLabQuote(e) {
+    e.preventDefault();
+    if (!monetizationReady || !supabase) {
+      notify('Run supabase_migration_v3_monetization.sql in Supabase SQL Editor first to log quote requests.', 'error');
+      return;
+    }
+    setSubmittingLab(true);
+    const cleanPhone = normalizePhone(labPhone);
+    const { error } = await supabase.from('monetization_requests').insert([
+      {
+        request_type: 'lab_quote',
+        profile_id: user?.id || null,
+        name: labName.trim(),
+        clinic_name: labClinic.trim() || null,
+        phone: cleanPhone,
+        area: labArea.trim() || null,
+        plan_code: 'lab_zirconia',
+        amount: 0,
+        details: {
+          current_zirconia_lab_fee: Number(labOverrides.zirconia ?? 2200),
+          monthly_volume: labVolume,
+          work_types: labWorks,
+        },
+        status: 'pending',
+      },
+    ]);
+    setSubmittingLab(false);
+    if (error) {
+      notify(`Quote error: ${error.message}`, 'error');
+      return;
+    }
+
+    const msg = `Hi! Lab rate quote request via ${APP_NAME}. Name: ${labName.trim()}, Clinic: ${labClinic.trim() || 'TBA'}, Area: ${labArea.trim() || 'Bengaluru'}, Volume: ${labVolume}, Work: ${labWorks.join(', ')}, Current Zirconia Lab Fee: ${formatINR(labOverrides.zirconia ?? 2200)}, Phone: ${cleanPhone}`;
+    setShowLabModal(false);
+    notify('Lab rate request submitted! We will match a partner lab shortly.');
+    if (hasValidOrganizerWhatsApp()) {
+      const url = buildWhatsAppUrl(ORGANIZER_WHATSAPP, msg);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(msg).catch(() => {});
+    }
+  }
+
   // --- CHECKLIST STATE ---
   const [checkDate, setCheckDate] = useState(todayIsoDate());
   const [doneMap, setDoneMap] = useState({});
   const [customItems, setCustomItems] = useState(() => {
     try {
-      const saved = localStorage.getItem(CUSTOM_TASKS_KEY);
+      const saved = localStorage.getItem(customTasksKey);
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -103,7 +192,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
   });
   const [newTaskText, setNewTaskText] = useState('');
   const [newTaskCat, setNewTaskCat] = useState('Morning Opening');
-  const [syncMode, setSyncMode] = useState('local'); // 'local' | 'supabase'
+  const [syncMode, setSyncMode] = useState('local');
   const [savingItem, setSavingItem] = useState('');
 
   const ownerKey = user?.id ? `user_${user.id}` : getDeviceKey();
@@ -123,7 +212,6 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
   }, [checkDate, ownerKey, v2Ready]);
 
   async function loadChecklist(dateStr) {
-    // Load local cache first for snappy UI
     let localData = {};
     try {
       const raw = JSON.parse(localStorage.getItem(CHECK_STORAGE_KEY) || '{}');
@@ -143,11 +231,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
       .eq('check_date', dateStr);
 
     if (error) {
-      if (!isMissingTableError(error)) {
-        setSyncMode('local');
-      } else {
-        setSyncMode('local');
-      }
+      setSyncMode('local');
       return;
     }
 
@@ -205,7 +289,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
     const next = [...customItems, item];
     setCustomItems(next);
     try {
-      localStorage.setItem(CUSTOM_TASKS_KEY, JSON.stringify(next));
+      localStorage.setItem(customTasksKey, JSON.stringify(next));
     } catch {}
     setNewTaskText('');
     notify('Custom task added.');
@@ -215,7 +299,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
     const next = customItems.filter((i) => i.key !== key);
     setCustomItems(next);
     try {
-      localStorage.setItem(CUSTOM_TASKS_KEY, JSON.stringify(next));
+      localStorage.setItem(customTasksKey, JSON.stringify(next));
     } catch {}
   }
 
@@ -225,27 +309,194 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
     notify(`Cleared checks for ${checkDate} locally.`);
   }
 
+  useEffect(() => {
+    lastCalcKeyRef.current = calcKey;
+    try {
+      const saved = localStorage.getItem(calcKey);
+      setCalc(saved ? { ...DEFAULT_CALC, ...JSON.parse(saved) } : DEFAULT_CALC);
+    } catch {
+      setCalc(DEFAULT_CALC);
+    }
+    try {
+      const savedTasks = localStorage.getItem(customTasksKey);
+      setCustomItems(savedTasks ? JSON.parse(savedTasks) : []);
+    } catch {
+      setCustomItems([]);
+    }
+    try {
+      const savedOrd = localStorage.getItem(packOrderKey);
+      setPackOrder(savedOrd ? JSON.parse(savedOrd) : null);
+    } catch {
+      setPackOrder(null);
+    }
+  }, [calcKey, customTasksKey, packOrderKey]);
+
   const completedCount = allItems.filter((i) => doneMap[i.key]).length;
   const pctDone = allItems.length > 0 ? Math.round((completedCount / allItems.length) * 100) : 0;
 
+  // --- SURVIVAL PACK (₹299 UPI-APPROVAL UNLOCKED) ---
+  const [packOrder, setPackOrder] = useState(() => {
+    try {
+      const saved = localStorage.getItem(packOrderKey);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [packName, setPackName] = useState(user?.full_name || '');
+  const [packClinic, setPackClinic] = useState('');
+  const [packPhone, setPackPhone] = useState(user?.phone || '');
+  const [lookupPhone, setLookupPhone] = useState(user?.phone || '');
+  const [submittingPack, setSubmittingPack] = useState(false);
+  const [checkingPack, setCheckingPack] = useState(false);
+  const [showPackModal, setShowPackModal] = useState(false);
+  const [activeTemplate, setActiveTemplate] = useState('postop'); // 'postop' | 'consent' | 'labrx' | 'stock'
+  const [printClinicHeader, setPrintClinicHeader] = useState('');
+  const [printClinicPhone, setPrintClinicPhone] = useState('');
+
+  const packUnlocked =
+    packOrder && ['approved', 'paid', 'completed'].includes(String(packOrder.status || '').toLowerCase());
+
+  useEffect(() => {
+    if (subTab === 'pack' && monetizationReady && (packOrder?.id || user?.phone)) {
+      refreshPackStatus(packOrder?.id, user?.phone || packOrder?.phone, true);
+    }
+  }, [subTab, monetizationReady]);
+
+  function savePackOrder(row) {
+    setPackOrder(row);
+    try {
+      if (row) localStorage.setItem(packOrderKey, JSON.stringify(row));
+      else localStorage.removeItem(packOrderKey);
+    } catch {}
+  }
+
+  async function refreshPackStatus(orderId, phoneNum, silent = false) {
+    if (!supabase || !monetizationReady) return;
+    setCheckingPack(true);
+    let query = supabase
+      .from('monetization_requests')
+      .select('id, name, clinic_name, phone, status, amount, created_at')
+      .eq('request_type', 'survival_pack')
+      .neq('status', 'cancelled')
+      .order('created_at', { ascending: false })
+      .limit(1);
+
+    if (orderId) {
+      query = query.eq('id', orderId);
+    } else if (phoneNum) {
+      query = query.eq('phone', normalizePhone(phoneNum));
+    } else {
+      setCheckingPack(false);
+      return;
+    }
+
+    const { data, error } = await query.maybeSingle();
+    setCheckingPack(false);
+    if (error) {
+      if (!silent) notify(`Status check error: ${error.message}`, 'error');
+      return;
+    }
+    if (data) {
+      savePackOrder(data);
+      if (data.clinic_name && !printClinicHeader) setPrintClinicHeader(data.clinic_name);
+      if (!silent) {
+        notify(
+          ['approved', 'paid', 'completed'].includes(data.status)
+            ? 'Pack unlocked! You can now print or save all 4 templates.'
+            : `Order status: ${data.status}. Complete UPI confirmation on WhatsApp to unlock.`
+        );
+      }
+    } else if (!silent) {
+      notify('No active Survival Pack order found for that number.', 'error');
+    }
+  }
+
+  async function submitPackRequest(e) {
+    e.preventDefault();
+    if (!monetizationReady || !supabase) {
+      notify('Run supabase_migration_v3_monetization.sql in Supabase SQL Editor first.', 'error');
+      return;
+    }
+    setSubmittingPack(true);
+    const cleanPhone = normalizePhone(packPhone);
+    const { data, error } = await supabase
+      .from('monetization_requests')
+      .insert([
+        {
+          request_type: 'survival_pack',
+          profile_id: user?.id || null,
+          name: packName.trim(),
+          clinic_name: packClinic.trim() || null,
+          phone: cleanPhone,
+          area: user?.area || null,
+          plan_code: SURVIVAL_PACK_CONFIG.planCode,
+          amount: SURVIVAL_PACK_CONFIG.price,
+          details: { pack: 'clinic_survival_pack_v1' },
+          status: 'pending',
+        },
+      ])
+      .select('id, name, clinic_name, phone, status, amount, created_at')
+      .single();
+    setSubmittingPack(false);
+
+    if (error) {
+      notify(`Order error: ${error.message}`, 'error');
+      return;
+    }
+
+    savePackOrder(data);
+    setLookupPhone(cleanPhone);
+    if (packClinic.trim()) setPrintClinicHeader(packClinic.trim());
+    setShowPackModal(false);
+
+    const msg = `Hi! I requested the ${SURVIVAL_PACK_CONFIG.title} (${formatINR(SURVIVAL_PACK_CONFIG.price)}) via ${APP_NAME}. Name: ${packName.trim()}, Clinic: ${packClinic.trim() || 'TBA'}, Phone: ${cleanPhone}. Please share the UPI QR so I can unlock it.`;
+    notify('Order saved! Complete payment via WhatsApp — unlocks once Admin approves.');
+    if (hasValidOrganizerWhatsApp()) {
+      const url = buildWhatsAppUrl(ORGANIZER_WHATSAPP, msg);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(msg).catch(() => {});
+    }
+  }
+
+  async function cancelPackOrder() {
+    if (!packOrder?.id || !supabase) return;
+    if (!window.confirm('Cancel this pending Survival Pack request?')) return;
+    const { error } = await supabase
+      .from('monetization_requests')
+      .update({ status: 'cancelled' })
+      .eq('id', packOrder.id);
+    if (error) {
+      notify(`Cancel error: ${error.message}`, 'error');
+      return;
+    }
+    savePackOrder(null);
+    notify('Pending order cancelled.');
+  }
+
   return (
     <div className="section-stack">
-      <div className="view-hero-bar">
+      <div className="view-hero-bar no-print">
         <div>
           <h2 className="view-title">Clinic Operations Suite</h2>
-          <p className="muted">Everyday business tools right inside your browser — zero mobile app download required.</p>
+          <p className="muted">Everyday clinic calculators, compliance logs &amp; printable templates — right inside your browser.</p>
         </div>
       </div>
 
-      <div className="subtabs">
+      <div className="subtabs no-print">
         <button className={subTab === 'calc' ? 'active' : ''} onClick={() => setSubTab('calc')}>
           <IconCalculator size={15} /> Cost &amp; Fee Calculator
         </button>
         <button className={subTab === 'checklist' ? 'active' : ''} onClick={() => setSubTab('checklist')}>
           <IconClipboardCheck size={15} /> Daily Ops Checklist ({pctDone}%)
         </button>
+        <button className={subTab === 'pack' ? 'active' : ''} onClick={() => setSubTab('pack')}>
+          <IconFileText size={15} /> Survival Pack ({formatINR(SURVIVAL_PACK_CONFIG.price)})
+        </button>
       </div>
 
+      {/* SUBTAB 1: COST CALCULATOR + SPONSORED LAB QUOTE SLOT */}
       {subTab === 'calc' && (
         <div className="calc-layout">
           <div className="panel-card form-stack">
@@ -299,7 +550,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
               </label>
             </div>
             <p className="muted small">
-              Tip: Clinics often stay open 8–9 hrs/day but book ~4–5 productive chair-hours per chair. Using realistic booked hours keeps fees sustainable.
+              Tip: Clinics often stay open 8–9 hrs/day while booking ~4–5 productive chair-hours per chair. Using realistic booked hours keeps fees sustainable.
             </p>
           </div>
 
@@ -320,7 +571,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
             <div className="panel-card">
               <h3>Suggested Procedure Fee Benchmarks</h3>
               <p className="muted small" style={{ marginBottom: 12 }}>
-                Estimated minimum vs. target fee using chair-time × hourly rate + consumables + lab fee (editable lab fee for Zirconia/custom cases).
+                Estimated minimum vs. target fee using chair-time × hourly rate + consumables + lab fee (editable lab fee for Zirconia).
               </p>
               <div className="table-wrap">
                 <table>
@@ -368,6 +619,27 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
                   </tbody>
                 </table>
               </div>
+
+              {/* Sponsored B2B Lab Quote Slot */}
+              {LAB_SPONSOR_CONFIG.enabled && (
+                <div className="sponsor-slot">
+                  <div className="sponsor-slot-copy">
+                    <span className="sponsor-label">
+                      <IconTag size={12} /> {LAB_SPONSOR_CONFIG.partnerLabel}
+                    </span>
+                    <h4>{LAB_SPONSOR_CONFIG.headline}</h4>
+                    <p>{LAB_SPONSOR_CONFIG.subcopy}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    onClick={() => setShowLabModal(true)}
+                  >
+                    Request Lab Rate Quote
+                  </button>
+                </div>
+              )}
+
               <p className="muted small" style={{ marginTop: 10 }}>
                 Illustrative planning estimate only — excludes specialist consultant splits, taxes, and complex retreatments.
               </p>
@@ -376,6 +648,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
         </div>
       )}
 
+      {/* SUBTAB 2: DAILY OPS CHECKLIST */}
       {subTab === 'checklist' && (
         <div className="section-stack">
           <div className="panel-card checklist-top">
@@ -465,6 +738,326 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, notif
               <IconPlus size={15} /> Add Task
             </button>
           </form>
+        </div>
+      )}
+
+      {/* SUBTAB 3: DIGITAL CLINIC SURVIVAL PACK */}
+      {subTab === 'pack' && (
+        <div className="section-stack">
+          {!monetizationReady && (
+            <div className="banner banner-warn no-print">
+              <strong>Migration pending:</strong> Run <code>supabase_migration_v3_monetization.sql</code> in Supabase SQL Editor to enable Survival Pack orders &amp; unlock approvals.
+            </div>
+          )}
+
+          {!packUnlocked ? (
+            <div className="pack-grid">
+              <div className="panel-card form-stack">
+                <div className="listing-top">
+                  <span className="badge badge-teal">Digital Printable Kit</span>
+                  <span className="price">{formatINR(SURVIVAL_PACK_CONFIG.price)} one-time</span>
+                </div>
+                <h3 style={{ margin: 0 }}>{SURVIVAL_PACK_CONFIG.title}</h3>
+                <p className="muted">{SURVIVAL_PACK_CONFIG.subtitle}</p>
+                <ul className="pack-feature-list">
+                  {SURVIVAL_PACK_CONFIG.contents.map((item) => (
+                    <li key={item}><IconCheckCircle size={16} /> <span>{item}</span></li>
+                  ))}
+                </ul>
+
+                {packOrder && packOrder.status === 'pending' ? (
+                  <div className="order-status-box">
+                    <div className="panel-head-inline">
+                      <div>
+                        <strong>Order Pending Approval</strong>
+                        <div className="muted small">{packOrder.name} · {packOrder.phone} · {formatINR(packOrder.amount)}</div>
+                      </div>
+                      <span className="status-pill status-pending">pending</span>
+                    </div>
+                    <p className="muted small">
+                      Complete UPI confirmation via WhatsApp — once Admin marks your order approved/paid, all 4 printable templates unlock right here.
+                    </p>
+                    <div className="btn-group">
+                      <button className="btn-primary btn-sm" disabled={checkingPack} onClick={() => refreshPackStatus(packOrder.id, packOrder.phone)}>
+                        <IconRefresh size={14} /> {checkingPack ? 'Checking...' : 'Check Unlock Status'}
+                      </button>
+                      {hasValidOrganizerWhatsApp() && (
+                        <a
+                          className="btn-ghost btn-sm"
+                          href={buildWhatsAppUrl(ORGANIZER_WHATSAPP, `Hi! Following up on my Survival Pack order (${formatINR(packOrder.amount)}) for ${packOrder.name}, phone ${packOrder.phone}.`)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <IconMessageCircle size={14} /> WhatsApp
+                        </a>
+                      )}
+                      <button className="btn-pending" onClick={cancelPackOrder}>Cancel</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button className="btn-primary btn-block" onClick={() => setShowPackModal(true)}>
+                    Request Pack · {formatINR(SURVIVAL_PACK_CONFIG.price)}
+                  </button>
+                )}
+
+                <div className="lookup-bar">
+                  <span className="muted small">Already ordered on another phone/browser?</span>
+                  <div className="search-row">
+                    <input
+                      type="tel"
+                      placeholder="Enter order WhatsApp number"
+                      value={lookupPhone}
+                      onChange={(e) => setLookupPhone(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      disabled={checkingPack}
+                      onClick={() => refreshPackStatus(null, lookupPhone)}
+                    >
+                      Check Status
+                    </button>
+                  </div>
+                </div>
+                <p className="muted small">
+                  Practice-management templates are editable aids; confirm local legal wording with your State Dental Council or advisor before patient use.
+                </p>
+              </div>
+
+              {/* Partial Locked Preview */}
+              <div className="panel-card form-stack">
+                <div className="panel-head-inline">
+                  <h3>Inside the Pack (Preview)</h3>
+                  <span className="badge badge-neutral"><IconLock size={11} /> Locked until approved</span>
+                </div>
+                <div className="pack-preview-mock">
+                  <div className="mock-head">
+                    <strong>Post-Extraction Care Instructions (EN + ಕನ್ನಡ)</strong>
+                    <span className="muted small">Printable A4</span>
+                  </div>
+                  <p>1. Bite firmly on the gauze pack placed by the doctor for 45 minutes...</p>
+                  <p>2. ಡಾಕ್ಟರ್ ಇಟ್ಟ ಹತ್ತಿ/ಗಾಜ್ ಅನ್ನು 45 ನಿಮಿಷ ಗಟ್ಟಿಯಾಗಿ ಕಚ್ಚಿ ಹಿಡಿಯಿರಿ...</p>
+                  <div className="mock-blur">
+                    <p>3. Do not rinse vigorously, use a straw, smoke, or take alcohol for 24 hours.</p>
+                    <p>4. Soft cool diet instructions + ice pack schedule + emergency red flags.</p>
+                    <p>+ Full Informed Consent forms, Lab Rx slip &amp; Stock Reorder sheet.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="section-stack">
+              <div className="banner banner-info banner-flex no-print">
+                <span>
+                  <IconCheckCircle size={15} style={{ verticalAlign: -3, marginRight: 5 }} />
+                  <strong>Survival Pack Unlocked</strong> ({packOrder.name}) — Edit your clinic header below, pick any template, and hit <strong>Print / Save PDF</strong>.
+                </span>
+                <button className="btn-primary btn-sm" onClick={() => window.print()}>
+                  <IconPrinter size={15} /> Print / Save PDF
+                </button>
+              </div>
+
+              <div className="panel-card form-grid-2 no-print">
+                <label className="input-group">
+                  <span>Your Clinic Name (appears on printed headers)</span>
+                  <input
+                    placeholder="e.g. HSR Smile Studio"
+                    value={printClinicHeader}
+                    onChange={(e) => setPrintClinicHeader(e.target.value)}
+                  />
+                </label>
+                <label className="input-group">
+                  <span>Clinic Phone / Timings</span>
+                  <input
+                    placeholder="e.g. +91 98XXX XXXXX · 10 AM – 8 PM"
+                    value={printClinicPhone}
+                    onChange={(e) => setPrintClinicPhone(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div className="subtabs no-print">
+                <button className={activeTemplate === 'postop' ? 'active' : ''} onClick={() => setActiveTemplate('postop')}>Post-Op Sheets (EN + ಕನ್ನಡ)</button>
+                <button className={activeTemplate === 'consent' ? 'active' : ''} onClick={() => setActiveTemplate('consent')}>Consent Forms (4)</button>
+                <button className={activeTemplate === 'labrx' ? 'active' : ''} onClick={() => setActiveTemplate('labrx')}>Dental Lab Rx Slip</button>
+                <button className={activeTemplate === 'stock' ? 'active' : ''} onClick={() => setActiveTemplate('stock')}>Stock Reorder Sheet</button>
+              </div>
+
+              <div className="printable-area pack-print-sheet">
+                <div className="doc-header">
+                  <div>
+                    <span className="doc-kicker">{printClinicHeader || 'Your Dental Clinic Name'}</span>
+                    <h3>
+                      {activeTemplate === 'postop' && 'Patient Post-Operative Care Instructions'}
+                      {activeTemplate === 'consent' && 'Patient Informed Consent Templates'}
+                      {activeTemplate === 'labrx' && 'Dental Laboratory Work Authorization (Rx)'}
+                      {activeTemplate === 'stock' && 'Monthly Stock Reorder & Break-Even Sheet'}
+                    </h3>
+                  </div>
+                  <div className="doc-meta">{printClinicPhone || 'Phone: ________________'}<br />Date: ________________</div>
+                </div>
+
+                {activeTemplate === 'postop' && (
+                  <div className="form-stack">
+                    {POST_OP_SHEETS.map((sheet) => (
+                      <div key={sheet.id} className="template-block">
+                        <h4>{sheet.title} / {sheet.knTitle}</h4>
+                        <div className="bilingual-grid">
+                          <ol className="tpl-list">{sheet.en.map((line) => <li key={line}>{line}</li>)}</ol>
+                          <ol className="tpl-list">{sheet.kn.map((line) => <li key={line}>{line}</li>)}</ol>
+                        </div>
+                        <p className="doc-note"><strong>When to contact the clinic:</strong> {sheet.redFlags}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {activeTemplate === 'consent' && (
+                  <div className="form-stack">
+                    {CONSENT_TEMPLATES.map((c) => (
+                      <div key={c.id} className="template-block">
+                        <h4>{c.title}</h4>
+                        <ul className="tpl-list">{c.points.map((p) => <li key={p}>{p}</li>)}</ul>
+                        <div className="doc-sign-row">
+                          <div>Patient Name &amp; Sign: __________________</div>
+                          <div>Doctor / Witness Sign: __________________</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {activeTemplate === 'labrx' && (
+                  <div className="form-stack">
+                    <table className="doc-table">
+                      <tbody>
+                        <tr>
+                          <td><strong>Patient Ref / Initials:</strong> ______________</td>
+                          <td><strong>Lab Name:</strong> _______________________</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Tooth Number(s) (FDI):</strong> _______________</td>
+                          <td><strong>Shade System &amp; Shade:</strong> _______________</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Prosthesis:</strong> ☐ Zirconia &nbsp;☐ E-max &nbsp;☐ PFM &nbsp;☐ Temp &nbsp;☐ Implant</td>
+                          <td><strong>Margin / Pontic:</strong> _____________________</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Date Sent:</strong> ____ / ____ / 202__</td>
+                          <td><strong>Trial / Final Date Required:</strong> ____ / ____ / 202__</td>
+                        </tr>
+                        <tr>
+                          <td colSpan="2" style={{ height: 84 }}><strong>Doctor Special Instructions / Digital Scan Ref:</strong></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <div className="doc-sign-row">
+                      <div>Doctor Signature &amp; Reg No.: _______________________</div>
+                      <div>Lab Technician Sign: _______________________</div>
+                    </div>
+                  </div>
+                )}
+
+                {activeTemplate === 'stock' && (
+                  <div className="form-stack">
+                    <p className="doc-note">
+                      Monthly Fixed Overhead: <strong>{formatINR(calcStats.fixed)}</strong> · Productive Hours: <strong>{calcStats.totalHours} hrs</strong> · Break-Even Rate: <strong>{formatINR(Math.round(calcStats.breakEvenHr))}/hr</strong>
+                    </p>
+                    <table className="doc-table">
+                      <thead>
+                        <tr><th>Item</th><th>Pack Unit</th><th>Suggested Par</th><th>In Stock</th><th>Order Qty</th><th>Note</th></tr>
+                      </thead>
+                      <tbody>
+                        {REORDER_STOCK_TEMPLATE.map((row) => (
+                          <tr key={row.item}>
+                            <td>{row.item}</td>
+                            <td>{row.unit}</td>
+                            <td>{row.par}</td>
+                            <td></td>
+                            <td></td>
+                            <td>{row.note}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Lab Quote Modal */}
+      {showLabModal && (
+        <div className="modal-backdrop" onClick={() => setShowLabModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Request Partner Lab Rate Card</h2>
+              <button className="icon-close" onClick={() => setShowLabModal(false)}><IconX size={18} /></button>
+            </div>
+            <p className="muted small" style={{ marginBottom: 12 }}>
+              Share your current monthly crown volume — we connect you with a vetted B2B dental lab partner in your Bengaluru zone.
+            </p>
+            <form onSubmit={submitLabQuote} className="form-stack">
+              <div className="form-grid-2">
+                <input placeholder="Your Name *" value={labName} onChange={(e) => setLabName(e.target.value)} required />
+                <input placeholder="Clinic Name" value={labClinic} onChange={(e) => setLabClinic(e.target.value)} />
+              </div>
+              <div className="form-grid-2">
+                <input type="tel" placeholder="WhatsApp Number *" value={labPhone} onChange={(e) => setLabPhone(e.target.value)} required />
+                <input placeholder="Area / Pin Code *" value={labArea} onChange={(e) => setLabArea(e.target.value)} required />
+              </div>
+              <label className="input-group">
+                <span>Monthly Case Volume</span>
+                <select value={labVolume} onChange={(e) => setLabVolume(e.target.value)}>
+                  {LAB_SPONSOR_CONFIG.monthlyVolumes.map((v) => <option key={v}>{v}</option>)}
+                </select>
+              </label>
+              <div>
+                <span className="field-label">Work Types Needed</span>
+                <div className="chip-wrap" style={{ marginTop: 6 }}>
+                  {LAB_SPONSOR_CONFIG.workTypes.map((w) => (
+                    <button
+                      type="button"
+                      key={w}
+                      className={`chip ${labWorks.includes(w) ? 'chip-active' : ''}`}
+                      onClick={() => toggleLabWork(w)}
+                    >
+                      {w}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button type="submit" className="btn-primary btn-block" disabled={submittingLab}>
+                {submittingLab ? 'Submitting...' : 'Send Quote Request'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Survival Pack Request Modal */}
+      {showPackModal && (
+        <div className="modal-backdrop" onClick={() => setShowPackModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Request Survival Pack ({formatINR(SURVIVAL_PACK_CONFIG.price)})</h2>
+              <button className="icon-close" onClick={() => setShowPackModal(false)}><IconX size={18} /></button>
+            </div>
+            <p className="modal-price">
+              Submit your order request first, then pay via UPI on WhatsApp. All 4 printable templates unlock once payment is approved.
+            </p>
+            <form onSubmit={submitPackRequest} className="form-stack">
+              <input placeholder="Full Name *" value={packName} onChange={(e) => setPackName(e.target.value)} required />
+              <input placeholder="Clinic Name (optional — printed on templates)" value={packClinic} onChange={(e) => setPackClinic(e.target.value)} />
+              <input type="tel" placeholder="WhatsApp Number *" value={packPhone} onChange={(e) => setPackPhone(e.target.value)} required />
+              <button type="submit" className="btn-primary btn-block" disabled={submittingPack}>
+                {submittingPack ? 'Creating Order...' : `Confirm Order Request · ${formatINR(SURVIVAL_PACK_CONFIG.price)}`}
+              </button>
+            </form>
+          </div>
         </div>
       )}
     </div>

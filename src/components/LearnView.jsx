@@ -18,20 +18,56 @@ import {
   IconSend,
 } from './Icons';
 
-const MOD_PROGRESS_KEY = 'dgg_assistant_progress_v2';
-const QUIZ_STREAK_KEY = 'dgg_quiz_streak_v2';
+const MOD_PROGRESS_PREFIX = 'dgg_assistant_progress_v3_';
+const QUIZ_STREAK_PREFIX = 'dgg_quiz_streak_v3_';
+const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
+const DIFFICULTY_META = {
+  easy: { label: 'Easy', cls: 'diff-easy', note: 'Intern / BDS basics' },
+  medium: { label: 'Medium', cls: 'diff-medium', note: 'Associate / private practice' },
+  hard: { label: 'Hard', cls: 'diff-hard', note: 'Complex clinical & business' },
+};
 
-function dailySeedQuestions() {
-  const today = todayIsoDate();
-  let hash = 0;
-  for (let i = 0; i < today.length; i++) hash = (hash * 31 + today.charCodeAt(i)) % 997;
-  const copy = [...CLINICAL_QUIZ_BANK];
-  const picked = [];
-  for (let i = 0; i < 5 && copy.length > 0; i++) {
-    const idx = (hash + i * 7) % copy.length;
-    picked.push(copy.splice(idx, 1)[0]);
+function seededShuffle(items, seed) {
+  const arr = [...items];
+  let s = Math.max(1, seed % 2147483647);
+  for (let i = arr.length - 1; i > 0; i--) {
+    s = (s * 48271) % 2147483647;
+    const j = s % (i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
   }
-  return picked;
+  return arr;
+}
+
+function buildQuizSet(bank, mode, difficulty, shuffleSeed) {
+  const pool =
+    difficulty === 'all'
+      ? bank
+      : bank.filter((q) => (q.difficulty || 'medium') === difficulty);
+
+  const selected =
+    mode === 'daily'
+      ? seededShuffle(pool, shuffleSeed).slice(0, Math.min(5, pool.length))
+      : seededShuffle(pool, shuffleSeed + 17);
+
+  // Shuffle option order per question so correct answers span A, B, C, D every run
+  return selected.map((q, qIdx) => {
+    const tagged = q.options.map((text, idx) => ({ text, isCorrect: idx === q.ans }));
+    const shuffled = seededShuffle(tagged, shuffleSeed * 31 + (qIdx + 1) * 97 + q.id.charCodeAt(0));
+    return {
+      ...q,
+      shuffledOptions: shuffled.map((t) => t.text),
+      correctIdx: shuffled.findIndex((t) => t.isCorrect),
+    };
+  });
+}
+
+function makeDailySeed() {
+  const today = todayIsoDate();
+  let hash = 7;
+  for (let i = 0; i < today.length; i++) {
+    hash = (hash * 31 + today.charCodeAt(i)) % 9973;
+  }
+  return hash;
 }
 
 export default function LearnView({
@@ -51,29 +87,21 @@ export default function LearnView({
   }, [initialSubTab]);
 
   // --- ASSISTANT TRAINING STATE ---
-  const [lang, setLang] = useState('en'); // 'en' | 'kn' | 'hi'
+  const [lang, setLang] = useState('en');
   const [activeModId, setActiveModId] = useState(ASSISTANT_MODULES[0].id);
   const [modAnswers, setModAnswers] = useState({});
-  const userProgressKey = user?.id ? `${MOD_PROGRESS_KEY}_${user.id}` : `${MOD_PROGRESS_KEY}_guest`;
-  const userStreakKey = user?.id ? `${QUIZ_STREAK_KEY}_${user.id}` : `${QUIZ_STREAK_KEY}_guest`;
+  const userScope = user?.id || 'guest';
+  const modKey = `${MOD_PROGRESS_PREFIX}${userScope}`;
+  const streakKey = `${QUIZ_STREAK_PREFIX}${userScope}`;
 
   const [completedMods, setCompletedMods] = useState(() => {
     try {
-      const saved = localStorage.getItem(user?.id ? `${MOD_PROGRESS_KEY}_${user.id}` : `${MOD_PROGRESS_KEY}_guest`);
+      const saved = localStorage.getItem(modKey);
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
     }
   });
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(userProgressKey);
-      setCompletedMods(saved ? JSON.parse(saved) : []);
-    } catch {
-      setCompletedMods([]);
-    }
-  }, [userProgressKey]);
   const [showBadgePrint, setShowBadgePrint] = useState(false);
 
   const activeMod = ASSISTANT_MODULES.find((m) => m.id === activeModId) || ASSISTANT_MODULES[0];
@@ -88,47 +116,80 @@ export default function LearnView({
       const next = [...completedMods, mod.id];
       setCompletedMods(next);
       try {
-        localStorage.setItem(userProgressKey, JSON.stringify(next));
+        localStorage.setItem(modKey, JSON.stringify(next));
       } catch {}
     }
     notify(`Completed: ${mod.title}`);
   }
 
-  // --- DAILY QUIZ STATE ---
+  // --- DAILY QUIZ STATE (WITH DIFFICULTY + SHUFFLED OPTIONS) ---
   const [quizMode, setQuizMode] = useState('daily'); // 'daily' | 'all'
+  const [difficulty, setDifficulty] = useState('all'); // 'all' | 'easy' | 'medium' | 'hard'
+  const [shuffleSeed, setShuffleSeed] = useState(() => makeDailySeed());
   const [quizPicked, setQuizPicked] = useState({});
   const [streakInfo, setStreakInfo] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem(userStreakKey) || '{"streak":0,"lastDate":"","bestScore":0}');
+      return JSON.parse(localStorage.getItem(streakKey) || '{"streak":0,"lastDate":"","bestScore":0}');
     } catch {
       return { streak: 0, lastDate: '', bestScore: 0 };
     }
   });
 
+  useEffect(() => {
+    try {
+      setCompletedMods(JSON.parse(localStorage.getItem(modKey) || '[]'));
+    } catch {
+      setCompletedMods([]);
+    }
+    try {
+      setStreakInfo(JSON.parse(localStorage.getItem(streakKey) || '{"streak":0,"lastDate":"","bestScore":0}'));
+    } catch {
+      setStreakInfo({ streak: 0, lastDate: '', bestScore: 0 });
+    }
+    setModAnswers({});
+    setQuizPicked({});
+  }, [modKey, streakKey]);
+
+  const quizCounts = useMemo(() => {
+    const c = { all: CLINICAL_QUIZ_BANK.length, easy: 0, medium: 0, hard: 0 };
+    CLINICAL_QUIZ_BANK.forEach((q) => {
+      const d = q.difficulty || 'medium';
+      if (c[d] !== undefined) c[d] += 1;
+    });
+    return c;
+  }, []);
+
   const quizQuestions = useMemo(
-    () => (quizMode === 'daily' ? dailySeedQuestions() : CLINICAL_QUIZ_BANK),
-    [quizMode]
+    () => buildQuizSet(CLINICAL_QUIZ_BANK, quizMode, difficulty, shuffleSeed),
+    [quizMode, difficulty, shuffleSeed]
   );
 
   const answeredCount = quizQuestions.filter((q) => quizPicked[q.id] !== undefined).length;
-  const correctCount = quizQuestions.filter((q) => quizPicked[q.id] === q.ans).length;
+  const correctCount = quizQuestions.filter((q) => quizPicked[q.id] === q.correctIdx).length;
 
   useEffect(() => {
     if (quizMode === 'daily' && answeredCount === quizQuestions.length && quizQuestions.length > 0) {
       const today = todayIsoDate();
       if (streakInfo.lastDate !== today) {
         const nextStreak = {
-          streak: streakInfo.streak + 1,
+          streak: (streakInfo.streak || 0) + 1,
           lastDate: today,
           bestScore: Math.max(streakInfo.bestScore || 0, correctCount),
         };
         setStreakInfo(nextStreak);
         try {
-          localStorage.setItem(userStreakKey, JSON.stringify(nextStreak));
+          localStorage.setItem(streakKey, JSON.stringify(nextStreak));
         } catch {}
       }
     }
-  }, [answeredCount, quizMode]);
+  }, [answeredCount, quizMode, quizQuestions.length, correctCount, streakInfo, streakKey]);
+
+  function resetAndShuffle(nextMode = quizMode, nextDiff = difficulty) {
+    setQuizMode(nextMode);
+    setDifficulty(nextDiff);
+    setQuizPicked({});
+    setShuffleSeed((s) => s + Math.floor(Math.random() * 50) + 13);
+  }
 
   // --- ASK A MENTOR STATE ---
   const [mentorCat, setMentorCat] = useState('All');
@@ -315,7 +376,8 @@ export default function LearnView({
                           className={`quiz-opt ${picked ? 'picked' : ''}`}
                           onClick={() => setModAnswers({ ...modAnswers, [`${activeMod.id}_${qIdx}`]: oIdx })}
                         >
-                          {opt}
+                          <span className="opt-letter">{OPTION_LETTERS[oIdx]}</span>
+                          <span>{opt}</span>
                         </button>
                       );
                     })}
@@ -353,63 +415,111 @@ export default function LearnView({
             <div className="kpi-card kpi-dark">
               <span><IconFlame size={15} /> Daily Streak</span>
               <strong>{streakInfo.streak} day{streakInfo.streak === 1 ? '' : 's'}</strong>
-              <small>Stored locally in your browser</small>
+              <small>Best daily score: {streakInfo.bestScore || 0}/5</small>
             </div>
             <div className="kpi-card kpi-emerald">
               <span>Current Session Score</span>
               <strong>{correctCount} / {answeredCount}</strong>
-              <small>{quizMode === 'daily' ? 'Daily 5-question set' : `Full ${CLINICAL_QUIZ_BANK.length}-Q bank`}</small>
+              <small>
+                {difficulty === 'all' ? 'Mixed levels' : DIFFICULTY_META[difficulty]?.label} ·{' '}
+                {quizMode === 'daily' ? `${quizQuestions.length}-Q daily drill` : `${quizQuestions.length}-Q practice set`}
+              </small>
             </div>
           </div>
 
-          <div className="panel-head-inline">
-            <div className="lang-pills">
-              <button className={quizMode === 'daily' ? 'active' : ''} onClick={() => { setQuizMode('daily'); setQuizPicked({}); }}>
-                Today’s 5
-              </button>
-              <button className={quizMode === 'all' ? 'active' : ''} onClick={() => { setQuizMode('all'); setQuizPicked({}); }}>
-                Practice All (15)
+          <div className="panel-card quiz-controls">
+            <div className="quiz-control-group">
+              <span className="control-label">Difficulty</span>
+              <div className="lang-pills">
+                <button
+                  className={difficulty === 'all' ? 'active' : ''}
+                  onClick={() => resetAndShuffle(quizMode, 'all')}
+                >
+                  All ({quizCounts.all})
+                </button>
+                <button
+                  className={`pill-diff-easy ${difficulty === 'easy' ? 'active' : ''}`}
+                  onClick={() => resetAndShuffle(quizMode, 'easy')}
+                >
+                  Easy ({quizCounts.easy})
+                </button>
+                <button
+                  className={`pill-diff-medium ${difficulty === 'medium' ? 'active' : ''}`}
+                  onClick={() => resetAndShuffle(quizMode, 'medium')}
+                >
+                  Medium ({quizCounts.medium})
+                </button>
+                <button
+                  className={`pill-diff-hard ${difficulty === 'hard' ? 'active' : ''}`}
+                  onClick={() => resetAndShuffle(quizMode, 'hard')}
+                >
+                  Hard ({quizCounts.hard})
+                </button>
+              </div>
+            </div>
+
+            <div className="quiz-control-actions">
+              <div className="lang-pills">
+                <button
+                  className={quizMode === 'daily' ? 'active' : ''}
+                  onClick={() => resetAndShuffle('daily', difficulty)}
+                >
+                  Daily 5
+                </button>
+                <button
+                  className={quizMode === 'all' ? 'active' : ''}
+                  onClick={() => resetAndShuffle('all', difficulty)}
+                >
+                  Full Set ({difficulty === 'all' ? quizCounts.all : quizCounts[difficulty]})
+                </button>
+              </div>
+              <button className="btn-ghost btn-sm" onClick={() => resetAndShuffle(quizMode, difficulty)}>
+                <IconRefresh size={14} /> Shuffle &amp; Reset
               </button>
             </div>
-            <button className="btn-ghost btn-sm" onClick={() => setQuizPicked({})}>
-              <IconRefresh size={14} /> Reset Answers
-            </button>
           </div>
 
           <div className="quiz-stack">
             {quizQuestions.map((q, idx) => {
               const userChoice = quizPicked[q.id];
               const isAnswered = userChoice !== undefined;
+              const dMeta = DIFFICULTY_META[q.difficulty] || DIFFICULTY_META.medium;
               return (
                 <article key={q.id} className="panel-card">
-                  <div className="badge-row" style={{ marginBottom: 6 }}>
+                  <div className="badge-row" style={{ marginBottom: 8 }}>
                     <span className="badge badge-teal">{q.topic}</span>
+                    <span className={`badge ${dMeta.cls}`}>{dMeta.label}</span>
                     <span className="muted small">Q{idx + 1}</span>
                   </div>
-                  <h4 style={{ margin: '0 0 12px' }}>{q.q}</h4>
+                  <h4 style={{ margin: '0 0 12px', lineHeight: 1.45 }}>{q.q}</h4>
                   <div className="quiz-options">
-                    {q.options.map((opt, oIdx) => {
+                    {q.shuffledOptions.map((opt, oIdx) => {
                       let cls = 'quiz-opt';
                       if (isAnswered) {
-                        if (oIdx === q.ans) cls += ' right';
+                        if (oIdx === q.correctIdx) cls += ' right';
                         else if (oIdx === userChoice) cls += ' wrong';
                       }
                       return (
                         <button
-                          key={opt}
+                          key={`${q.id}_${oIdx}`}
                           type="button"
                           className={cls}
                           disabled={isAnswered}
                           onClick={() => setQuizPicked({ ...quizPicked, [q.id]: oIdx })}
                         >
-                          {opt}
+                          <span className="opt-letter">{OPTION_LETTERS[oIdx]}</span>
+                          <span>{opt}</span>
                         </button>
                       );
                     })}
                   </div>
                   {isAnswered && (
-                    <div className={`quiz-exp ${userChoice === q.ans ? 'good' : 'review'}`}>
-                      <strong>{userChoice === q.ans ? 'Correct — ' : 'Review — '}</strong>
+                    <div className={`quiz-exp ${userChoice === q.correctIdx ? 'good' : 'review'}`}>
+                      <strong>
+                        {userChoice === q.correctIdx
+                          ? `Correct (${OPTION_LETTERS[q.correctIdx]}) — `
+                          : `Correct answer: ${OPTION_LETTERS[q.correctIdx]} — `}
+                      </strong>
                       {q.exp}
                     </div>
                   )}

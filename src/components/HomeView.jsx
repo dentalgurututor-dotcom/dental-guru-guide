@@ -46,7 +46,7 @@ export default function HomeView({
       id: 'cohorts',
       title: 'Immersion Cohorts',
       desc: 'Small 3–4 observer batches shadowing rotary endo, Zirconia, scanners & implants. Includes printable logbook.',
-      tag: 'Core Program',
+      tag: 'From ₹1,499',
       accent: 'emerald',
       icon: IconStethoscope,
       cta: 'Browse cohorts',
@@ -54,8 +54,8 @@ export default function HomeView({
     {
       id: 'jobs',
       title: 'Jobs & Visiting MDS',
-      desc: 'Local BDS associate, dental assistant, and on-call MDS specialist openings plus specialty consultant directory.',
-      tag: 'Free Listings',
+      desc: 'Free BDS/MDS/assistant jobs, visiting MDS directory, plus optional Assisted Shortlist (no hire, no fee).',
+      tag: 'Free + Assisted',
       accent: 'blue',
       icon: IconBriefcase,
       cta: 'View jobs & MDS',
@@ -75,8 +75,8 @@ export default function HomeView({
       id: 'tools_check',
       target: 'tools',
       subTab: 'checklist',
-      title: 'Daily Ops Checklist',
-      desc: 'Morning waterline flush, autoclave logs, BMW segregation & closing routines saved per date.',
+      title: 'Ops Checklist & Survival Pack',
+      desc: 'Free daily autoclave/BMW checklist plus the printable ₹299 EN/ಕನ್ನಡ Post-Op, Consent & Lab Rx kit.',
       tag: 'Browser Tool',
       accent: 'amber',
       icon: IconClipboardCheck,
@@ -149,13 +149,14 @@ export default function HomeView({
               Explore Immersion Cohorts <IconArrowRight size={16} />
             </button>
             <button className="btn-hero-ghost" onClick={() => onNavigate('tools', 'calc')}>
-              Try Cost Calculator
+              Cost Calc &amp; Lab Quotes
             </button>
-            {canInstall && (
-              <button className="btn-hero-ghost" onClick={onOpenInstall}>
-                Install PWA
-              </button>
-            )}
+            <button className="btn-hero-ghost" onClick={() => onNavigate('tools', 'pack')}>
+              Survival Pack · ₹299
+            </button>
+            <button className="btn-hero-ghost" onClick={onOpenInstall}>
+              Install App
+            </button>
           </div>
           <div className="hero-trust-row">
             <span><IconShieldCheck size={15} /> Opt-in clinics only (no scraped phonebooks)</span>
@@ -257,7 +258,7 @@ export default function HomeView({
 
           <div className="onboard-action-bar">
             <span className="muted small">
-              Selected: <strong>{ROLE_CARDS.find((r) => r.id === pickedRole)?.title}</strong> — no password or OTP delay during pilot.
+              Selected: <strong>{ROLE_CARDS.find((r) => r.id === pickedRole)?.title}</strong> — phone + password protected, or optional Email OTP.
             </span>
             <button
               className="btn-primary"

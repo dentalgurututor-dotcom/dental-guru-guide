@@ -1,8 +1,15 @@
 import { useMemo, useState } from 'react';
+import { supabase } from '../supabaseClient';
 import {
+  APP_NAME,
+  ASSISTED_HIRING_PLANS,
   JOB_TYPES,
   MDS_SPECIALTIES,
+  ORGANIZER_WHATSAPP,
   buildWhatsAppUrl,
+  formatINR,
+  hasValidOrganizerWhatsApp,
+  normalizePhone,
 } from '../config';
 import { EXAMPLE_CONSULTANTS, EXAMPLE_JOBS } from '../data/contentData';
 import {
@@ -14,6 +21,8 @@ import {
   IconMessageCircle,
   IconRefresh,
   IconSearch,
+  IconTrendingUp,
+  IconX,
 } from './Icons';
 
 export default function JobsView({
@@ -21,6 +30,7 @@ export default function JobsView({
   listings,
   consultants,
   loading,
+  monetizationReady,
   showSamples,
   onToggleSamples,
   geoQuery,
@@ -29,10 +39,22 @@ export default function JobsView({
   onApply,
   onJoinAsMds,
   onPostJob,
+  notify,
 }) {
-  const [subTab, setSubTab] = useState('jobs'); // 'jobs' | 'consultants'
+  const [subTab, setSubTab] = useState('jobs');
   const [roleFilter, setRoleFilter] = useState('all');
   const [specFilter, setSpecFilter] = useState('');
+
+  // Assisted Hiring Modal state
+  const [showHireModal, setShowHireModal] = useState(false);
+  const [hirePlan, setHirePlan] = useState('hire_3500');
+  const [hireRoleNeeded, setHireRoleNeeded] = useState('BDS Associate Dentist');
+  const [hireName, setHireName] = useState(user?.full_name || '');
+  const [hireClinic, setHireClinic] = useState('');
+  const [hirePhone, setHirePhone] = useState(user?.phone || '');
+  const [hireArea, setHireArea] = useState(user?.area || '');
+  const [hireNotes, setHireNotes] = useState('');
+  const [submittingHire, setSubmittingHire] = useState(false);
 
   const liveJobs = useMemo(
     () => listings.filter((l) => JOB_TYPES.includes(l.listing_type)),
@@ -82,14 +104,61 @@ export default function JobsView({
     return item.listing_type === 'job_associate' || item.listing_type === 'job_visiting_mds';
   }
 
+  async function submitAssistedHiring(e) {
+    e.preventDefault();
+    if (!monetizationReady || !supabase) {
+      notify('Run supabase_migration_v3_monetization.sql in Supabase SQL Editor first.', 'error');
+      return;
+    }
+    const plan = ASSISTED_HIRING_PLANS[hirePlan];
+    const cleanPhone = normalizePhone(hirePhone);
+    setSubmittingHire(true);
+    const { error } = await supabase.from('monetization_requests').insert([
+      {
+        request_type: 'assisted_hiring',
+        profile_id: user?.id || null,
+        name: hireName.trim(),
+        clinic_name: hireClinic.trim() || null,
+        phone: cleanPhone,
+        area: hireArea.trim() || null,
+        plan_code: plan.code,
+        amount: plan.amount,
+        details: {
+          role_needed: hireRoleNeeded,
+          notes: hireNotes.trim() || null,
+        },
+        status: 'pending',
+      },
+    ]);
+    setSubmittingHire(false);
+    if (error) {
+      notify(`Request error: ${error.message}`, 'error');
+      return;
+    }
+
+    const msg = `Hi! Assisted Hiring request via ${APP_NAME}. Plan: ${plan.label}, Role: ${hireRoleNeeded}, Clinic: ${hireClinic.trim() || 'TBA'}, Area: ${hireArea.trim() || 'Bengaluru'}, Contact: ${hireName.trim()} (${cleanPhone}).${hireNotes.trim() ? ` Notes: ${hireNotes.trim()}` : ''}`;
+    setShowHireModal(false);
+    setHireNotes('');
+    notify('Assisted Hiring request saved! We will send verified matches shortly.');
+    if (hasValidOrganizerWhatsApp()) {
+      const url = buildWhatsAppUrl(ORGANIZER_WHATSAPP, msg);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(msg).catch(() => {});
+    }
+  }
+
   return (
     <div className="section-stack">
       <div className="view-hero-bar">
         <div>
           <h2 className="view-title">Dental Jobs &amp; Visiting MDS Consultants</h2>
-          <p className="muted">Free applications for BDS associates, dental assistants &amp; on-call MDS specialists.</p>
+          <p className="muted">Basic job posts &amp; applications are free — optional Assisted Hiring saves screening time.</p>
         </div>
         <div className="btn-group">
+          <button className="btn-ghost btn-sm" onClick={() => setShowHireModal(true)}>
+            <IconTrendingUp size={15} /> Assisted Hiring
+          </button>
           <button className="btn-ghost btn-sm" onClick={onJoinAsMds}>
             <IconAward size={15} /> Register as MDS
           </button>
@@ -97,6 +166,20 @@ export default function JobsView({
             Post a Job (Free)
           </button>
         </div>
+      </div>
+
+      {/* Optional Assisted Hiring Value Strip */}
+      <div className="assisted-banner">
+        <div className="assisted-copy">
+          <span className="badge badge-teal">Optional · For Busy Clinic Owners</span>
+          <h3>Need pre-screened KSDC-verified candidates fast?</h3>
+          <p>
+            Skip cold messages — get a <strong>Curated Shortlist ({formatINR(999)})</strong> or choose <strong>Pay-on-Hire Placement ({formatINR(3500)}, ₹0 upfront)</strong>. Standard job postings stay free.
+          </p>
+        </div>
+        <button className="btn-primary btn-sm" onClick={() => setShowHireModal(true)}>
+          Request Shortlist
+        </button>
       </div>
 
       <div className="subtabs">
@@ -248,7 +331,11 @@ export default function JobsView({
                         <span className="badge badge-indigo">{c.specialty || 'MDS Specialist'}</span>
                         {c.isDemo && <span className="badge badge-sample">Example Preview</span>}
                       </div>
-                      {c.is_verified && <span className="verified-pill"><IconCheckCircle size={12} /> Verified</span>}
+                      {(c.mobile_verified || c.is_verified) ? (
+                        <span className="verified-pill"><IconCheckCircle size={12} /> Mobile Verified</span>
+                      ) : (
+                        <span className="badge badge-neutral">Mobile Pending</span>
+                      )}
                     </div>
                     <h3>{c.full_name}</h3>
                     <p className="meta-line">
@@ -262,6 +349,8 @@ export default function JobsView({
                     {c.fee_note && <span className="mini-tag" style={{ alignSelf: 'flex-start' }}>{c.fee_note}</span>}
                     {c.isDemo ? (
                       <button className="btn-ghost btn-block" disabled>Sample Consultant Card</button>
+                    ) : !(c.mobile_verified || c.is_verified) ? (
+                      <button className="btn-ghost btn-block" disabled>Mobile Verification Pending</button>
                     ) : waUrl ? (
                       <a className="btn-primary btn-block" href={waUrl} target="_blank" rel="noopener noreferrer">
                         <IconMessageCircle size={15} /> Connect on WhatsApp
@@ -275,6 +364,63 @@ export default function JobsView({
             )}
           </div>
         </>
+      )}
+
+      {/* Assisted Hiring Modal */}
+      {showHireModal && (
+        <div className="modal-backdrop" onClick={() => setShowHireModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Assisted Hiring / Placement</h2>
+              <button className="icon-close" onClick={() => setShowHireModal(false)}><IconX size={18} /></button>
+            </div>
+            <form onSubmit={submitAssistedHiring} className="form-stack">
+              <div className="plan-radio-stack">
+                {Object.values(ASSISTED_HIRING_PLANS).map((p) => (
+                  <button
+                    type="button"
+                    key={p.code}
+                    className={`plan-option ${hirePlan === p.code ? 'selected' : ''}`}
+                    onClick={() => setHirePlan(p.code)}
+                  >
+                    <div className="plan-opt-top">
+                      <strong>{p.label}</strong>
+                      <span className="price">{formatINR(p.amount)}</span>
+                    </div>
+                    <span>{p.summary}</span>
+                  </button>
+                ))}
+              </div>
+
+              <select value={hireRoleNeeded} onChange={(e) => setHireRoleNeeded(e.target.value)}>
+                <option>BDS Associate Dentist</option>
+                <option>Visiting MDS — Endodontics</option>
+                <option>Visiting MDS — Prosthodontics</option>
+                <option>Visiting MDS — Orthodontics</option>
+                <option>Visiting MDS — Oral Surgery / Implant</option>
+                <option>Dental Assistant</option>
+              </select>
+
+              <div className="form-grid-2">
+                <input placeholder="Your Name *" value={hireName} onChange={(e) => setHireName(e.target.value)} required />
+                <input placeholder="Clinic Name *" value={hireClinic} onChange={(e) => setHireClinic(e.target.value)} required />
+              </div>
+              <div className="form-grid-2">
+                <input type="tel" placeholder="WhatsApp Number *" value={hirePhone} onChange={(e) => setHirePhone(e.target.value)} required />
+                <input placeholder="Clinic Area *" value={hireArea} onChange={(e) => setHireArea(e.target.value)} required />
+              </div>
+              <textarea
+                rows="2"
+                placeholder="Timings, experience needed, expected pay / case split..."
+                value={hireNotes}
+                onChange={(e) => setHireNotes(e.target.value)}
+              />
+              <button type="submit" className="btn-primary btn-block" disabled={submittingHire}>
+                {submittingHire ? 'Submitting...' : 'Request Assisted Hiring'}
+              </button>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

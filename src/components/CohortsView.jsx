@@ -31,8 +31,6 @@ export default function CohortsView({
   onRefresh,
   onApply,
   onHostCohort,
-  reviewsByListing = {},
-  notify,
 }) {
   const [selectedTag, setSelectedTag] = useState('');
   const [formatFilter, setFormatFilter] = useState('all');
@@ -189,7 +187,7 @@ export default function CohortsView({
                     </span>
                     {item.isDemo && <span className="badge badge-sample">Example Preview</span>}
                   </div>
-                  {user?.role !== 'clinic' && <span className="price">{formatINR(item.student_fee)}</span>}
+                  <span className="price">{formatINR(item.student_fee)}</span>
                 </div>
 
                 <h3>{item.title}</h3>
@@ -221,41 +219,20 @@ export default function CohortsView({
                 <div className="seat-meter">
                   <div className="seat-labels">
                     <span>{left > 0 ? `${left} of ${maxSeats} seats left` : 'Batch full'}</span>
-                    <span>Max {maxSeats} observers</span>
+                    <span>Confirmed after approval · Max {maxSeats}</span>
                   </div>
                   <div className="seat-track">
                     <div className={`seat-fill ${left === 0 ? 'full' : ''}`} style={{ width: `${pct}%` }} />
                   </div>
                 </div>
 
-                {!item.isDemo && reviewsByListing[item.id] && (
-                  <div className="muted small">
-                    <strong>{(reviewsByListing[item.id].sum / reviewsByListing[item.id].count).toFixed(1)} ★</strong> ({reviewsByListing[item.id].count} review{reviewsByListing[item.id].count === 1 ? '' : 's'})
-                  </div>
-                )}
-
-                <div className="card-footer-row">
-                  <button
-                    className="btn-primary btn-block"
-                    disabled={left === 0 || item.isDemo}
-                    onClick={() => onApply(item)}
-                  >
-                    {item.isDemo ? 'Sample Card — Live Soon' : left === 0 ? 'Waitlist Full' : user?.role === 'clinic' ? 'Host View Only' : `Reserve Seat · ${formatINR(item.student_fee)}`}
-                  </button>
-                  {!item.isDemo && (
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      onClick={() => {
-                        const url = `${window.location.origin}/?cohort=${item.id}`;
-                        if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
-                        if (notify) notify('Share link copied!');
-                      }}
-                    >
-                      Share
-                    </button>
-                  )}
-                </div>
+                <button
+                  className="btn-primary btn-block"
+                  disabled={left === 0 || item.isDemo}
+                  onClick={() => onApply(item)}
+                >
+                  {item.isDemo ? 'Sample Card — Live Soon' : left === 0 ? 'Waitlist Full' : `Reserve Seat · ${formatINR(item.student_fee)}`}
+                </button>
               </article>
             );
           })

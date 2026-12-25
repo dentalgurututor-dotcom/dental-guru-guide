@@ -80,7 +80,7 @@ SET search_path = public
 AS $$
   SELECT b.listing_id, COUNT(*)::BIGINT AS taken_count
   FROM public.bookings_applications b
-  WHERE b.status IN ('pending', 'approved', 'paid', 'completed')
+  WHERE b.status IN ('approved', 'paid', 'completed')
   GROUP BY b.listing_id;
 $$;
 
@@ -246,3 +246,80 @@ ALTER TABLE public.clinic_checklists DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.mentor_questions DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.mentor_answers DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.marketplace_items DISABLE ROW LEVEL SECURITY;
+
+-- =========================================================================
+-- Dental Guru Guide V2.2 — REVENUE / MONETIZATION MIGRATION
+-- Run in Supabase Dashboard -> SQL Editor -> New Query -> Run
+-- Safe on your existing database (adds 1 table only; keeps all existing data).
+-- =========================================================================
+
+CREATE TABLE IF NOT EXISTS public.monetization_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_type TEXT NOT NULL CHECK (request_type IN ('lab_quote', 'survival_pack', 'assisted_hiring')),
+  profile_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  clinic_name TEXT,
+  phone TEXT NOT NULL,
+  area TEXT,
+  plan_code TEXT,
+  amount INT DEFAULT 0,
+  details JSONB DEFAULT '{}'::JSONB,
+  status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'paid', 'completed', 'cancelled')),
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_monetization_type_status ON public.monetization_requests(request_type, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_monetization_phone ON public.monetization_requests(phone);
+
+-- Explicit Data API GRANTs (Required by Supabase since May 30 / Oct 30, 2026)
+-- Without these, supabase-js queries fail with Postgres error 42501.
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  public.monetization_requests
+TO anon, authenticated, service_role;
+
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+
+-- Phase 1 pilot mode: RLS off for quick MVP validation without OTP.
+-- Before scaling past your trusted initial pilot (and ahead of India DPDP Rules enforcement in May 2027),
+-- switch logins to Supabase Auth, enable RLS on all tables, and restrict anon write/read grants.
+ALTER TABLE public.monetization_requests DISABLE ROW LEVEL SECURITY;
+
+-- =========================================================================
+-- Dental Guru Guide V3 — SAFE ADDITIVE MIGRATION
+-- Run in Supabase Dashboard -> SQL Editor -> New Query -> Run
+-- Adds password_hash, mobile_verified, and reserves seats ONLY after approval.
+-- Safe on top of V1 / V2 / V2.2 (keeps all existing data intact).
+-- =========================================================================
+
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS mobile_verified BOOLEAN DEFAULT FALSE;
+
+CREATE OR REPLACE FUNCTION public.get_listing_seat_counts()
+RETURNS TABLE(listing_id UUID, taken_count BIGINT)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT b.listing_id, COUNT(*)::BIGINT AS taken_count
+  FROM public.bookings_applications b
+  WHERE b.status IN ('approved', 'paid', 'completed')
+  GROUP BY b.listing_id;
+$$;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  public.profiles,
+  public.clinics,
+  public.listings,
+  public.bookings_applications
+TO anon, authenticated, service_role;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_listing_seat_counts() TO anon, authenticated, service_role;
+
+ALTER TABLE public.profiles DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.clinics DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.listings DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bookings_applications DISABLE ROW LEVEL SECURITY;

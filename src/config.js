@@ -202,3 +202,82 @@ export function isMissingTableError(err) {
     msg.includes('schema cache')
   );
 }
+
+
+// --- Monetization & Partner Config (V2.2) ---
+// Update partnerName once you sign a Bengaluru dental lab sponsor (keep factual & non-misleading).
+export const LAB_SPONSOR_CONFIG = {
+  enabled: true,
+  partnerLabel: 'Partner Lab Slot · Open for Sponsorship',
+  headline: 'Need lower Zirconia / E-max lab rates?',
+  subcopy: 'Request a direct B2B rate card & pickup quote from a Bengaluru dental lab partner — matched to your monthly crown volume.',
+  monthlyVolumes: ['Under 10 crowns/mo', '10–25 crowns/mo', '25–50 crowns/mo', '50+ crowns/mo'],
+  workTypes: ['Monolithic Zirconia', 'E-max / Veneers', 'PFM Crowns', 'Implant Prosthetics', 'Clear Aligners', 'Digital IOS Files'],
+};
+
+export const SURVIVAL_PACK_CONFIG = {
+  planCode: 'pack_299',
+  price: 299,
+  title: 'Clinic Survival Pack (Digital PDF Kit)',
+  subtitle: 'One-time ₹299 · Unlocks in your browser after UPI payment approval.',
+  contents: [
+    'Post-Op Care Sheets — Extraction, RCT & Scaling (English + ಕನ್ನಡ)',
+    'Informed Consent Templates — Extraction, RCT, Crown & Single Implant',
+    'Structured Dental Lab Rx Slip (Tooth #, Shade, Material, Margin & Dates)',
+    'Monthly Stock Reorder & Break-Even Planner Printable Sheet',
+  ],
+};
+
+export const ASSISTED_HIRING_PLANS = {
+  shortlist_999: {
+    code: 'shortlist_999',
+    label: 'Curated Shortlist (₹999)',
+    amount: 999,
+    summary: '3–5 pre-screened, KSDC-verified local BDS/MDS candidates matched to your timings & location via WhatsApp.',
+  },
+  hire_3500: {
+    code: 'hire_3500',
+    label: 'Pay-on-Hire Placement (₹3,500)',
+    amount: 3500,
+    summary: '₹0 upfront — pay ₹3,500 only if a candidate we refer actually joins your clinic.',
+  },
+};
+
+export const REQUEST_TYPE_LABELS = {
+  lab_quote: 'Lab Quote Lead',
+  survival_pack: 'Survival Pack',
+  assisted_hiring: 'Assisted Hiring',
+};
+
+
+export function isValidIndianMobile(raw) {
+  return /^[6-9]\d{9}$/.test(normalizePhone(raw));
+}
+
+function bytesToHex(buf) {
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function hashPassword(password, existingSalt = null) {
+  if (existingSalt) {
+    const data = new TextEncoder().encode(`${existingSalt}:${password}`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return `${existingSalt}:${bytesToHex(digest)}`;
+  }
+  const saltBytes = new Uint8Array(16);
+  crypto.getRandomValues(saltBytes);
+  const salt = bytesToHex(saltBytes);
+  const data = new TextEncoder().encode(`${salt}:${password}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return `${salt}:${bytesToHex(digest)}`;
+}
+
+export async function verifyPassword(password, storedHash) {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, expected] = storedHash.split(':');
+  if (!salt || !expected) return false;
+  const computed = await hashPassword(password, salt);
+  return computed === `${salt}:${expected}`;
+}
