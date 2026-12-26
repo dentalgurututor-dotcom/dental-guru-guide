@@ -120,3 +120,40 @@ test('Quiz bank integrity (30 Qs, 10 Easy/Medium/Hard, balanced answers)', () =>
   assert.deepEqual(diffCounts, { easy: 10, medium: 10, hard: 10 });
   for (const c of ansCounts) assert.ok(c >= 5 && c <= 10);
 });
+
+import { addDaysToIso, buildFollowUpMessage, calculateLaMaxDose } from '../src/utils/laDoseCalc.js';
+
+test('LA Dose Calculator — 2% Lignocaine plain 70 kg adult', () => {
+  const r = calculateLaMaxDose({ drugId: 'lido_plain', weightKg: 70, cartridgeMl: 1.8, cardiacLimit: false });
+  assert.equal(r.mgPerCartridge, 36);
+  assert.equal(r.maxDrugMg, 300); // capped at 300 mg (4.4*70 = 308)
+  assert.equal(r.safeWholeCartridges, 8);
+});
+
+test('LA Dose Calculator — 2% Lignocaine 1:80,000 cardiac cap (0.04 mg Epi)', () => {
+  const r = calculateLaMaxDose({ drugId: 'lido_80k', weightKg: 70, cartridgeMl: 1.8, cardiacLimit: true });
+  assert.equal(r.epiUgPerCartridge, 22.5);
+  assert.equal(r.epiMaxUg, 40);
+  assert.equal(r.safeWholeCartridges, 1); // 40 / 22.5 = 1.77 -> 1 whole cartridge
+  assert.ok(r.limitingFactor.includes('Cardiac'));
+});
+
+test('LA Dose Calculator — pediatric 20 kg Lignocaine 1:100,000', () => {
+  const r = calculateLaMaxDose({ drugId: 'lido_100k', weightKg: 20, cartridgeMl: 1.8, cardiacLimit: false });
+  assert.equal(r.maxDrugMg, 140); // 7*20
+  assert.equal(r.safeWholeCartridges, 3); // 140/36 = 3.88
+});
+
+test('LA Dose Calculator — 4% Articaine 1.7 mL healthy 70 kg adult', () => {
+  const r = calculateLaMaxDose({ drugId: 'articaine_100k', weightKg: 70, cartridgeMl: 1.7, cardiacLimit: false });
+  assert.equal(r.mgPerCartridge, 68);
+  assert.equal(r.maxDrugMg, 490);
+  assert.equal(r.safeWholeCartridges, 7); // 490/68 = 7.20
+});
+
+test('Follow-up date helper & multilingual messages', () => {
+  assert.equal(addDaysToIso('2026-12-26', 7), '2027-01-02');
+  assert.equal(addDaysToIso('2026-12-26', 180), '2027-06-24');
+  assert.ok(buildFollowUpMessage({ name: 'Asha', visitType: 'ext_d1', clinicName: 'HSR Smile', lang: 'kn' }).includes('ನಮಸ್ಕಾರ'));
+  assert.ok(buildFollowUpMessage({ name: 'Ravi', visitType: 'scaling_6m', clinicName: 'HSR Smile', lang: 'hi' }).includes('नमस्ते'));
+});
