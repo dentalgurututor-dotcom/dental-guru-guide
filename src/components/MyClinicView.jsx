@@ -1,16 +1,35 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../supabaseClient';
 import {
+  APP_NAME,
   ASSISTED_HIRING_PLANS,
   EQUIPMENT_OPTIONS,
   PACKAGE_PRESETS,
+  ROLE_LABELS,
+  buildWhatsAppUrl,
+  downloadCsv,
   formatINR,
   normalizePhone,
 } from '../config';
-import { IconCheckCircle, IconPlus } from './Icons';
-import { SectionBanner } from './UiPrimitives';
+import { useDebounce } from '../utils/useDebounce';
+import {
+  IconCheckCircle,
+  IconDownload,
+  IconInbox,
+  IconLock,
+  IconMessageCircle,
+  IconPlus,
+  IconRefresh,
+  IconSearch,
+} from './Icons';
+import { EmptyState, PaginationBar, SectionBanner, SkeletonRows } from './UiPrimitives';
+
+const CONFIRMED_STATUSES = ['approved', 'paid', 'completed'];
 
 export default function MyClinicView({ user, myClinic, seatCounts = {}, monetizationReady, onClinicSaved, onListingCreated, notify }) {
+  const [clinicTab, setClinicTab] = useState('inbox'); // 'inbox' | 'publish' | 'profile'
+
+  // Clinic profile create fields
   const [clinicName, setClinicName] = useState('');
   const [clinicAddress, setClinicAddress] = useState('');
   const [clinicMapsUrl, setClinicMapsUrl] = useState('');
@@ -20,28 +39,160 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
   const [acceptsObservers, setAcceptsObservers] = useState(true);
   const [acceptsMentees, setAcceptsMentees] = useState(false);
 
+  // Publish listing fields
   const [newType, setNewType] = useState('cohort_2day');
   const [newSchedule, setNewSchedule] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newSalary, setNewSalary] = useState('');
   const [newMaxSeats, setNewMaxSeats] = useState(4);
   const [newCaseTags, setNewCaseTags] = useState(['Rotary Endo', 'Zirconia / E-max']);
-  const [myListings, setMyListings] = useState([]);
-
   const [wantAssisted, setWantAssisted] = useState(false);
   const [assistedPlan, setAssistedPlan] = useState('hire_3500');
 
+  // Listings & Applicant Inbox state (single batched query — no N+1)
+  const [myListings, setMyListings] = useState([]);
+  const [applicants, setApplicants] = useState([]);
+  const [loadingInbox, setLoadingInbox] = useState(false);
+  const [inboxFilter, setInboxFilter] = useState('all'); // 'all' | 'jobs' | 'cohorts' | 'pending' | 'confirmed'
+  const [listingFilter, setListingFilter] = useState('all');
+  const [searchText, setSearchText] = useState('');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 10;
+  const debouncedSearch = useDebounce(searchText, 250);
+
   useEffect(() => {
-    if (myClinic?.id) loadMyListings(myClinic.id);
+    if (myClinic?.id) loadClinicWorkspace(myClinic.id);
   }, [myClinic?.id]);
 
-  async function loadMyListings(clinicId) {
-    const { data } = await supabase
-      .from('listings')
-      .select('*')
-      .eq('clinic_id', clinicId)
-      .order('created_at', { ascending: false });
-    if (data) setMyListings(data);
+  async function loadClinicWorkspace(clinicId) {
+    setLoadingInbox(true);
+    try {
+      const { data: listRows, error: listErr } = await supabase
+        .from('listings')
+        .select('*')
+        .eq('clinic_id', clinicId)
+        .order('created_at', { ascending: false });
+
+      if (listErr) throw listErr;
+      const rows = listRows || [];
+      setMyListings(rows);
+
+      if (rows.length === 0) {
+        setApplicants([]);
+        return;
+      }
+
+      const listingIds = rows.map((l) => l.id);
+      const { data: appRows, error: appErr } = await supabase
+        .from('bookings_applications')
+        .select(
+          'id, listing_id, status, note, created_at, profiles(id, full_name, phone, role, reg_number, specialty, area, pincode, is_verified, mobile_verified)'
+        )
+        .in('listing_id', listingIds)
+        .order('created_at', { ascending: false });
+
+      if (appErr) throw appErr;
+      setApplicants(appRows || []);
+    } catch (err) {
+      notify(`Could not load clinic inbox: ${err.message}`, 'error');
+    } finally {
+      setLoadingInbox(false);
+    }
+  }
+
+  const listingMap = useMemo(
+    () => Object.fromEntries(myListings.map((l) => [l.id, l])),
+    [myListings]
+  );
+
+  const enrichedApplicants = useMemo(
+    () =>
+      applicants.map((a) => {
+        const listing = listingMap[a.listing_id];
+        const isJob = Boolean(listing?.listing_type?.startsWith('job_'));
+        const isConfirmed = CONFIRMED_STATUSES.includes(a.status);
+        // Free jobs expose contact immediately; paid cohorts unlock student phone ONLY after Admin approves UPI payment!
+        const contactUnlocked = isJob || isConfirmed;
+        return { ...a, listing, isJob, isConfirmed, contactUnlocked };
+      }),
+    [applicants, listingMap]
+  );
+
+  const inboxStats = useMemo(() => {
+    const active = enrichedApplicants.filter((a) => a.status !== 'cancelled');
+    return {
+      total: active.length,
+      jobCount: active.filter((a) => a.isJob).length,
+      confirmedCohorts: active.filter((a) => !a.isJob && a.isConfirmed).length,
+      pendingJobs: active.filter((a) => a.isJob && a.status === 'pending').length,
+      pendingTotal: active.filter((a) => a.status === 'pending').length,
+    };
+  }, [enrichedApplicants]);
+
+  const filteredApplicants = useMemo(() => {
+    const q = debouncedSearch.trim().toLowerCase();
+    return enrichedApplicants.filter((a) => {
+      if (listingFilter !== 'all' && a.listing_id !== listingFilter) return false;
+      if (inboxFilter === 'jobs' && !a.isJob) return false;
+      if (inboxFilter === 'cohorts' && a.isJob) return false;
+      if (inboxFilter === 'pending' && a.status !== 'pending') return false;
+      if (inboxFilter === 'confirmed' && !a.isConfirmed) return false;
+      if (q) {
+        const hit =
+          a.profiles?.full_name?.toLowerCase().includes(q) ||
+          a.profiles?.area?.toLowerCase().includes(q) ||
+          a.profiles?.reg_number?.toLowerCase().includes(q) ||
+          a.profiles?.specialty?.toLowerCase().includes(q) ||
+          a.listing?.title?.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [enrichedApplicants, listingFilter, inboxFilter, debouncedSearch]);
+
+  useEffect(() => { setPage(1); }, [inboxFilter, listingFilter, debouncedSearch]);
+  const pagedApplicants = useMemo(
+    () => filteredApplicants.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [filteredApplicants, page]
+  );
+
+  async function updateApplicantStatus(appId, nextStatus, isJob) {
+    // Safety guard: clinic owners cannot mark unpaid cohort seat as approved/paid themselves
+    if (!isJob && !['completed', 'cancelled'].includes(nextStatus)) {
+      notify('Paid cohort seats are approved by Admin after UPI confirmation.', 'error');
+      return;
+    }
+    const prev = applicants;
+    setApplicants((list) => list.map((a) => (a.id === appId ? { ...a, status: nextStatus } : a)));
+    const { error } = await supabase
+      .from('bookings_applications')
+      .update({ status: nextStatus })
+      .eq('id', appId);
+    if (error) {
+      setApplicants(prev);
+      notify(`Could not update status: ${error.message}`, 'error');
+      return;
+    }
+    notify(`Applicant marked ${nextStatus}.`);
+  }
+
+  function exportApplicantsCsv() {
+    downloadCsv(
+      'clinic-applicants.csv',
+      ['Listing', 'Type', 'Candidate', 'Role', 'RegNo', 'Specialty', 'Area', 'Phone', 'Status', 'Note'],
+      filteredApplicants.map((a) => [
+        a.listing?.title || '',
+        a.isJob ? 'Job' : 'Cohort',
+        a.profiles?.full_name || '',
+        ROLE_LABELS[a.profiles?.role] || a.profiles?.role || '',
+        a.profiles?.reg_number || '',
+        a.profiles?.specialty || '',
+        a.profiles?.area || '',
+        a.contactUnlocked ? a.profiles?.phone || '' : 'Locked until payment approval',
+        a.status,
+        a.note || '',
+      ])
+    );
   }
 
   function toggleTag(tag, list, setter) {
@@ -106,7 +257,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     }
 
     if (preset.isJob && wantAssisted && !monetizationReady) {
-      notify('Job published live! Run supabase_migration_v3_monetization.sql to enable Assisted Hiring tracking.', 'error');
+      notify('Job published live! Run SQL migrations to enable Assisted Hiring tracking.', 'error');
     } else if (preset.isJob && wantAssisted && monetizationReady) {
       const plan = ASSISTED_HIRING_PLANS[assistedPlan];
       await supabase.from('monetization_requests').insert([
@@ -132,7 +283,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     setNewSchedule('');
     setNewSalary('');
     setWantAssisted(false);
-    await loadMyListings(myClinic.id);
+    await loadClinicWorkspace(myClinic.id);
     onListingCreated(preset.isJob ? 'jobs' : 'cohorts');
   }
 
@@ -147,7 +298,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
         motif="grid"
         kicker="Host Clinic Portal"
         title={myClinic ? myClinic.clinic_name : 'Set Up Your Host Clinic'}
-        subtitle="Manage observer batches, host payouts & local dental hiring from one desk."
+        subtitle="Manage your own job applicants, confirmed cohort seats, host payouts & new listings."
       />
 
       <div className="stepper-card">
@@ -167,8 +318,8 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
         </div>
       </div>
 
-      <div className="panel-card">
-        {!myClinic ? (
+      {!myClinic ? (
+        <div className="panel-card">
           <form onSubmit={handleCreateClinic} className="form-stack">
             <div>
               <h2>Add Your Opt-In Clinic Profile</h2>
@@ -185,158 +336,289 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
             <label className="field-label">Modern Cases &amp; Equipment Available</label>
             <div className="chip-wrap">
               {EQUIPMENT_OPTIONS.map((tag) => (
-                <button
-                  type="button"
-                  key={tag}
-                  className={`chip ${clinicEquipment.includes(tag) ? 'chip-active' : ''}`}
-                  onClick={() => toggleTag(tag, clinicEquipment, setClinicEquipment)}
-                >
+                <button type="button" key={tag} className={`chip ${clinicEquipment.includes(tag) ? 'chip-active' : ''}`} onClick={() => toggleTag(tag, clinicEquipment, setClinicEquipment)}>
                   {tag}
                 </button>
               ))}
             </div>
 
             <div className="checkbox-row">
-              <label>
-                <input type="checkbox" checked={acceptsObservers} onChange={(e) => setAcceptsObservers(e.target.checked)} />
-                Open to hosting 3–4 observer batches
-              </label>
-              <label>
-                <input type="checkbox" checked={acceptsMentees} onChange={(e) => setAcceptsMentees(e.target.checked)} />
-                Open to registered BDS mentorships
-              </label>
+              <label><input type="checkbox" checked={acceptsObservers} onChange={(e) => setAcceptsObservers(e.target.checked)} /> Open to hosting 3–4 observer batches</label>
+              <label><input type="checkbox" checked={acceptsMentees} onChange={(e) => setAcceptsMentees(e.target.checked)} /> Open to registered BDS mentorships</label>
             </div>
 
             <button type="submit" className="btn-primary">Save Clinic Profile</button>
           </form>
-        ) : (
-          <div className="form-stack">
-            <div className="panel-head-inline">
-              <div>
-                <h2>{myClinic.clinic_name}</h2>
-                <p className="muted">
-                  {myClinic.area} ({myClinic.pincode}) · {myClinic.num_chairs} Chairs ·{' '}
-                  {myClinic.is_verified ? <span className="verified-inline"><IconCheckCircle size={13} /> Verified</span> : 'Verification Pending'}
-                </p>
-              </div>
-            </div>
+        </div>
+      ) : (
+        <>
+          <div className="subtabs">
+            <button className={clinicTab === 'inbox' ? 'active' : ''} onClick={() => setClinicTab('inbox')}>
+              <IconInbox size={15} /> Applicant Inbox ({inboxStats.total})
+            </button>
+            <button className={clinicTab === 'publish' ? 'active' : ''} onClick={() => setClinicTab('publish')}>
+              <IconPlus size={15} /> Publish &amp; Payouts ({myListings.length})
+            </button>
+          </div>
 
-            <div className="payout-guide-box">
-              <strong>Your Host Payout Schedule (Hidden from Students)</strong>
-              <div className="payout-grid">
-                <div><span>2-Day Intensive</span><strong>{formatINR(3500)}</strong><small>Flat for up to 4 observers</small></div>
-                <div><span>7-Day Immersion</span><strong>{formatINR(5500)}</strong><small>Flat for up to 4 observers</small></div>
-                <div><span>15-Day Mentorship</span><strong>{formatINR(3500)}</strong><small>Per registered mentee</small></div>
-                <div><span>Job Listings</span><strong>Free</strong><small>No platform posting fee</small></div>
-              </div>
-              <small className="muted">Seats are reserved only after student UPI payment is approved. Payouts are settled directly after batch completion.</small>
-            </div>
-
-            <form onSubmit={handlePublishListing} className="form-stack publish-box">
-              <h3>Publish a Cohort Batch or Job Opening</h3>
-              <div className="form-grid-2">
-                <select value={newType} onChange={(e) => setNewType(e.target.value)}>
-                  <option value="cohort_2day">2-Day Weekend Intensive — Host payout {formatINR(3500)} flat (up to 4)</option>
-                  <option value="cohort_7day">7-Day Immersion — Host payout {formatINR(5500)} flat (up to 4)</option>
-                  <option value="mentorship">15-Day BDS Mentorship — Host payout {formatINR(3500)}/mentee</option>
-                  <option value="job_associate">Hire BDS Associate (Free Listing)</option>
-                  <option value="job_visiting_mds">Hire Visiting MDS Specialist (Free Listing)</option>
-                  <option value="job_assistant">Hire Dental Assistant (Free Listing)</option>
-                </select>
-                <input
-                  placeholder="Dates / Timings (e.g. Sat–Sun, Jan 10–11 · 10 AM–2 PM)"
-                  value={newSchedule}
-                  onChange={(e) => setNewSchedule(e.target.value)}
-                />
-                {PACKAGE_PRESETS[newType].isJob ? (
-                  <input
-                    placeholder="Pay / Case Split (e.g. ₹22k–₹28k/mo)"
-                    value={newSalary}
-                    onChange={(e) => setNewSalary(e.target.value)}
-                  />
-                ) : (
-                  <input
-                    type="number"
-                    min="1"
-                    max="6"
-                    placeholder="Max Seats"
-                    value={newMaxSeats}
-                    onChange={(e) => setNewMaxSeats(e.target.value)}
-                  />
-                )}
-                <input
-                  placeholder="Expected cases or role details..."
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                />
-              </div>
-
-              {PACKAGE_PRESETS[newType].isJob ? (
-                <div className="assisted-toggle-box">
-                  <label className="inline-check">
-                    <input type="checkbox" checked={wantAssisted} onChange={(e) => setWantAssisted(e.target.checked)} />
-                    <span><strong>Optional:</strong> Request Assisted Hiring (pre-screened KSDC-verified candidates via WhatsApp)</span>
-                  </label>
-                  {wantAssisted && (
-                    <select value={assistedPlan} onChange={(e) => setAssistedPlan(e.target.value)}>
-                      <option value="hire_3500">Pay-on-Hire Placement — ₹3,500 (₹0 upfront)</option>
-                      <option value="shortlist_999">Curated Shortlist — ₹999 (3–5 screened profiles)</option>
-                    </select>
-                  )}
+          {/* SUBTAB 1: CLINIC OWNER APPLICANT INBOX */}
+          {clinicTab === 'inbox' && (
+            <div className="section-stack">
+              <div className="kpi-row">
+                <div className="kpi-card kpi-dark">
+                  <span>Pending Review</span>
+                  <strong className="tabular">{inboxStats.pendingTotal}</strong>
+                  <small>{inboxStats.pendingJobs} job · {inboxStats.pendingTotal - inboxStats.pendingJobs} cohort awaiting approval</small>
                 </div>
-              ) : (
-                <>
-                  <label className="field-label">Highlight Case Mix</label>
-                  <div className="chip-wrap">
-                    {EQUIPMENT_OPTIONS.map((tag) => (
-                      <button
-                        type="button"
-                        key={tag}
-                        className={`chip ${newCaseTags.includes(tag) ? 'chip-active' : ''}`}
-                        onClick={() => toggleTag(tag, newCaseTags, setNewCaseTags)}
-                      >
-                        {tag}
-                      </button>
-                    ))}
+                <div className="kpi-card kpi-emerald">
+                  <span>Job Applicants &amp; Confirmed Seats</span>
+                  <strong className="tabular">{inboxStats.jobCount} / {inboxStats.confirmedCohorts}</strong>
+                  <small>Direct WhatsApp open for jobs &amp; approved cohorts</small>
+                </div>
+              </div>
+
+              <div className="filter-panel">
+                <div className="search-row">
+                  <div className="search-input-wrap">
+                    <IconSearch size={16} />
+                    <input
+                      type="search"
+                      placeholder="Search applicant name, area, reg no., or specialty..."
+                      value={searchText}
+                      onChange={(e) => setSearchText(e.target.value)}
+                    />
                   </div>
-                </>
+                  <select className="compact-select" value={listingFilter} onChange={(e) => setListingFilter(e.target.value)}>
+                    <option value="all">All My Listings</option>
+                    {myListings.map((l) => (
+                      <option key={l.id} value={l.id}>{l.title}</option>
+                    ))}
+                  </select>
+                  <button className="btn-ghost btn-sm" onClick={exportApplicantsCsv} disabled={filteredApplicants.length === 0}>
+                    <IconDownload size={14} /> CSV
+                  </button>
+                  <button className="btn-ghost" onClick={() => loadClinicWorkspace(myClinic.id)} disabled={loadingInbox}>
+                    <IconRefresh size={15} />
+                  </button>
+                </div>
+
+                <div className="chip-scroll">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'jobs', label: 'Job Applicants' },
+                    { id: 'cohorts', label: 'Cohort Observers' },
+                    { id: 'pending', label: 'Pending' },
+                    { id: 'confirmed', label: 'Confirmed / Shortlisted' },
+                  ].map((f) => (
+                    <button key={f.id} className={`chip ${inboxFilter === f.id ? 'chip-active' : ''}`} onClick={() => setInboxFilter(f.id)}>
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {loadingInbox && applicants.length === 0 ? (
+                <SkeletonRows count={3} />
+              ) : filteredApplicants.length === 0 ? (
+                <EmptyState
+                  icon={IconInbox}
+                  title="No applicants match yet"
+                  message="Applications to your jobs and cohort batches appear here automatically — no need to wait for forwarded messages."
+                  actionLabel="Publish a Listing"
+                  onAction={() => setClinicTab('publish')}
+                />
+              ) : (
+                <div className="inbox-stack">
+                  {pagedApplicants.map((a) => {
+                    const waUrl = a.contactUnlocked && a.profiles?.phone
+                      ? buildWhatsAppUrl(
+                          a.profiles.phone,
+                          `Hi ${a.profiles.full_name}, this is ${myClinic.clinic_name} regarding your ${a.isJob ? 'application' : 'cohort seat'} for "${a.listing?.title}" on ${APP_NAME}.`
+                        )
+                      : null;
+                    return (
+                      <article key={a.id} className="panel-card inbox-card">
+                        <div className="inbox-top">
+                          <div>
+                            <div className="badge-row">
+                              <span className={`badge ${a.isJob ? 'badge-blue' : 'badge-teal'}`}>{a.isJob ? 'Job' : 'Cohort'}</span>
+                              <span className={`status-pill status-${a.status}`}>{a.status}</span>
+                              {a.profiles?.is_verified && <span className="verified-pill"><IconCheckCircle size={11} /> Verified</span>}
+                            </div>
+                            <h3 style={{ margin: '6px 0 2px' }}>{a.profiles?.full_name || 'Applicant'}</h3>
+                            <p className="muted small">
+                              {ROLE_LABELS[a.profiles?.role] || a.profiles?.role}
+                              {a.profiles?.specialty ? ` · ${a.profiles.specialty}` : ''}
+                              {a.profiles?.area ? ` · ${a.profiles.area} (${a.profiles.pincode || ''})` : ''}
+                            </p>
+                          </div>
+                          <div className="inbox-listing-tag">
+                            <strong>{a.listing?.title || 'Listing'}</strong>
+                            <span className="muted small">{a.profiles?.reg_number || 'Unregistered'}</span>
+                          </div>
+                        </div>
+
+                        {a.note && <p className="inbox-note">“{a.note}”</p>}
+
+                        <div className="inbox-actions">
+                          {a.isJob ? (
+                            <select
+                              className="compact-select"
+                              value={a.status}
+                              onChange={(e) => updateApplicantStatus(a.id, e.target.value, true)}
+                            >
+                              <option value="pending">Pending Review</option>
+                              <option value="approved">Shortlisted</option>
+                              <option value="completed">Hired / Closed</option>
+                              <option value="cancelled">Declined</option>
+                            </select>
+                          ) : a.isConfirmed ? (
+                            <select
+                              className="compact-select"
+                              value={a.status}
+                              onChange={(e) => updateApplicantStatus(a.id, e.target.value, false)}
+                            >
+                              <option value={a.status}>Confirmed ({a.status})</option>
+                              {a.status !== 'completed' && <option value="completed">Mark Completed</option>}
+                            </select>
+                          ) : (
+                            <span className="muted small inline-flex-gap">
+                              <IconLock size={13} /> Student contact unlocks after Admin confirms UPI payment.
+                            </span>
+                          )}
+
+                          {waUrl ? (
+                            <a className="btn-primary btn-sm" href={waUrl} target="_blank" rel="noopener noreferrer">
+                              <IconMessageCircle size={14} /> WhatsApp
+                            </a>
+                          ) : (
+                            <button className="btn-ghost btn-sm" disabled>
+                              <IconLock size={13} /> Locked
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
               )}
 
-              <button type="submit" className="btn-primary">
-                <IconPlus size={15} /> Publish Now
-              </button>
-            </form>
-          </div>
-        )}
-      </div>
+              <PaginationBar page={page} totalItems={filteredApplicants.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
+            </div>
+          )}
 
-      {myClinic && myListings.length > 0 && (
-        <div className="panel-card form-stack">
-          <h3>My Published Listings &amp; Payouts</h3>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Listing</th><th>Dates</th><th>Candidate Fee</th><th>Your Payout</th><th>Confirmed Seats</th><th>Status</th></tr>
-              </thead>
-              <tbody>
-                {myListings.map((l) => {
-                  const isJob = l.listing_type.startsWith('job_');
-                  const confirmed = seatCounts[l.id] || 0;
-                  return (
-                    <tr key={l.id}>
-                      <td><strong>{l.title}</strong></td>
-                      <td className="small muted">{l.schedule_dates || 'TBA'}</td>
-                      <td>{isJob ? 'Free' : formatINR(l.student_fee)}</td>
-                      <td className="fee-strong">{isJob ? 'Free Listing' : formatINR(l.clinic_payout)}</td>
-                      <td>{isJob ? '—' : `${confirmed} / ${l.max_seats || 4}`}</td>
-                      <td><span className={`status-pill status-${l.status === 'open' ? 'approved' : 'pending'}`}>{l.status}</span></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+          {/* SUBTAB 2: PUBLISH & HOST PAYOUTS */}
+          {clinicTab === 'publish' && (
+            <div className="section-stack">
+              <div className="panel-card form-stack">
+                <div className="panel-head-inline">
+                  <div>
+                    <h2>{myClinic.clinic_name}</h2>
+                    <p className="muted">
+                      {myClinic.area} ({myClinic.pincode}) · {myClinic.num_chairs} Chairs ·{' '}
+                      {myClinic.is_verified ? <span className="verified-inline"><IconCheckCircle size={13} /> Verified</span> : 'Verification Pending'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="payout-guide-box">
+                  <strong>Your Host Payout Schedule (Hidden from Students)</strong>
+                  <div className="payout-grid">
+                    <div><span>2-Day Intensive</span><strong>{formatINR(3500)}</strong><small>Flat for up to 4 observers</small></div>
+                    <div><span>7-Day Immersion</span><strong>{formatINR(5500)}</strong><small>Flat for up to 4 observers</small></div>
+                    <div><span>15-Day Mentorship</span><strong>{formatINR(3500)}</strong><small>Per registered mentee</small></div>
+                    <div><span>Job Listings</span><strong>Free</strong><small>No platform posting fee</small></div>
+                  </div>
+                  <small className="muted">Seats are reserved only after student UPI payment is approved. Payouts are settled directly after batch completion.</small>
+                </div>
+
+                <form onSubmit={handlePublishListing} className="form-stack publish-box">
+                  <h3>Publish a Cohort Batch or Job Opening</h3>
+                  <div className="form-grid-2">
+                    <select value={newType} onChange={(e) => setNewType(e.target.value)}>
+                      <option value="cohort_2day">2-Day Weekend Intensive — Host payout {formatINR(3500)} flat (up to 4)</option>
+                      <option value="cohort_7day">7-Day Immersion — Host payout {formatINR(5500)} flat (up to 4)</option>
+                      <option value="mentorship">15-Day BDS Mentorship — Host payout {formatINR(3500)}/mentee</option>
+                      <option value="job_associate">Hire BDS Associate (Free Listing)</option>
+                      <option value="job_visiting_mds">Hire Visiting MDS Specialist (Free Listing)</option>
+                      <option value="job_assistant">Hire Dental Assistant (Free Listing)</option>
+                    </select>
+                    <input placeholder="Dates / Timings (e.g. Sat–Sun, Jan 10–11 · 10 AM–2 PM)" value={newSchedule} onChange={(e) => setNewSchedule(e.target.value)} />
+                    {PACKAGE_PRESETS[newType].isJob ? (
+                      <input placeholder="Pay / Case Split (e.g. ₹22k–₹28k/mo)" value={newSalary} onChange={(e) => setNewSalary(e.target.value)} />
+                    ) : (
+                      <input type="number" min="1" max="6" placeholder="Max Seats" value={newMaxSeats} onChange={(e) => setNewMaxSeats(e.target.value)} />
+                    )}
+                    <input placeholder="Expected cases or role details..." value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
+                  </div>
+
+                  {PACKAGE_PRESETS[newType].isJob ? (
+                    <div className="assisted-toggle-box">
+                      <label className="inline-check">
+                        <input type="checkbox" checked={wantAssisted} onChange={(e) => setWantAssisted(e.target.checked)} />
+                        <span><strong>Optional:</strong> Request Assisted Hiring (pre-screened KSDC-verified candidates via WhatsApp)</span>
+                      </label>
+                      {wantAssisted && (
+                        <select value={assistedPlan} onChange={(e) => setAssistedPlan(e.target.value)}>
+                          <option value="hire_3500">Pay-on-Hire Placement — ₹3,500 (₹0 upfront)</option>
+                          <option value="shortlist_999">Curated Shortlist — ₹999 (3–5 screened profiles)</option>
+                        </select>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <label className="field-label">Highlight Case Mix</label>
+                      <div className="chip-wrap">
+                        {EQUIPMENT_OPTIONS.map((tag) => (
+                          <button type="button" key={tag} className={`chip ${newCaseTags.includes(tag) ? 'chip-active' : ''}`} onClick={() => toggleTag(tag, newCaseTags, setNewCaseTags)}>
+                            {tag}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+
+                  <button type="submit" className="btn-primary"><IconPlus size={15} /> Publish Now</button>
+                </form>
+              </div>
+
+              {myListings.length > 0 && (
+                <div className="panel-card form-stack">
+                  <h3>My Published Listings &amp; Payouts</h3>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr><th>Listing</th><th>Dates</th><th>Candidate Fee</th><th>Your Payout</th><th>Confirmed Seats</th><th>Applicants</th><th>Status</th></tr>
+                      </thead>
+                      <tbody>
+                        {myListings.map((l) => {
+                          const isJob = l.listing_type.startsWith('job_');
+                          const confirmed = seatCounts[l.id] || 0;
+                          const appCount = applicants.filter((a) => a.listing_id === l.id && a.status !== 'cancelled').length;
+                          return (
+                            <tr key={l.id}>
+                              <td><strong>{l.title}</strong></td>
+                              <td className="small muted">{l.schedule_dates || 'TBA'}</td>
+                              <td>{isJob ? 'Free' : formatINR(l.student_fee)}</td>
+                              <td className="fee-strong">{isJob ? 'Free Listing' : formatINR(l.clinic_payout)}</td>
+                              <td>{isJob ? '—' : `${confirmed} / ${l.max_seats || 4}`}</td>
+                              <td>
+                                <button type="button" className="btn-link" onClick={() => { setListingFilter(l.id); setClinicTab('inbox'); }}>
+                                  {appCount} view
+                                </button>
+                              </td>
+                              <td><span className={`status-pill status-${l.status === 'open' ? 'approved' : 'pending'}`}>{l.status}</span></td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

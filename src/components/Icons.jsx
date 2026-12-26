@@ -234,3 +234,16 @@ export const IconChevronRight = (p) => (
 export const IconChair = (p) => (
   <Svg {...p}><path d="M6 19v2M18 19v2M5 13h14a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2Z" /><path d="M6 13V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v7" /></Svg>
 );
+
+
+export const IconSyringe = (p) => (
+  <Svg {...p}><path d="m18 2 4 4" /><path d="m17 7 3-3" /><path d="M19 9 8.7 19.3c-1 1-2.5 1-3.4 0l-.6-.6c-1-1-1-2.5 0-3.4L15 5" /><path d="m9 11 4 4" /><path d="m5 19-3 3" /><path d="m14 4 6 6" /></Svg>
+);
+
+export const IconInbox = (p) => (
+  <Svg {...p}><polyline points="22 12 16 12 14 15 10 15 8 12 2 12" /><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z" /></Svg>
+);
+
+export const IconBell = (p) => (
+  <Svg {...p}><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></Svg>
+);

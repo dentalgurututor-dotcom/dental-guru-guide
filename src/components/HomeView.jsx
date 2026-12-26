@@ -43,8 +43,8 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
     { id: 'cohorts', title: 'Immersion Cohorts', desc: 'Batch-ticket schedule for 3–4 observer rotations shadowing rotary endo, Zirconia & scanners.', tag: 'From ₹1,499', accent: 'emerald', icon: IconStethoscope, cta: 'Browse batches' },
     { id: 'jobs', title: 'Jobs & Visiting MDS', desc: 'Master-detail job board plus visiting MDS availability calendar strips & Assisted Shortlist.', tag: 'Free + Assisted', accent: 'blue', icon: IconBriefcase, cta: 'Open hiring desk' },
     { id: 'clinics', title: 'Opt-In Clinic Atlas', desc: 'Filter multi-chair Bengaluru practices by area, chairs & verified clinical equipment.', tag: 'Directory', accent: 'sage', icon: IconBuilding, cta: 'Explore clinics' },
-    { id: 'tools_calc', target: 'tools', subTab: 'calc', title: 'Cost Calculator & Lab Quotes', desc: 'Live overhead sliders, SVG cost breakdown & procedure fee margin bars.', tag: 'Browser Tool', accent: 'amber', icon: IconCalculator, cta: 'Open calculator' },
-    { id: 'tools_check', target: 'tools', subTab: 'checklist', title: 'Ops Checklist & Survival Pack', desc: 'Daily autoclave/BMW checklist ring + ₹299 EN/ಕನ್ನಡ Post-Op, Consent & Lab Rx kit.', tag: 'Safety + PDF', accent: 'amber', icon: IconClipboardCheck, cta: 'Open checklist' },
+    { id: 'tools_calc', target: 'tools', subTab: 'calc', title: 'Cost Calculator & Lab Quotes', desc: 'Break-even sliders, SVG cost breakdown, procedure margins & LA dose calculator.', tag: 'Browser Tool', accent: 'amber', icon: IconCalculator, cta: 'Open calculator' },
+    { id: 'tools_check', target: 'tools', subTab: 'checklist', title: 'Ops Checklist & Survival Pack', desc: 'Autoclave/BMW ring, local Follow-Up WhatsApp queue & ₹299 EN/ಕನ್ನಡ printable kit.', tag: 'Safety + PDF', accent: 'amber', icon: IconClipboardCheck, cta: 'Open checklist' },
     { id: 'learn_assistant', target: 'learn', subTab: 'assistant', title: 'Assistant Academy', desc: '5 chairside SOP modules with EN / ಕನ್ನಡ / हिन्दी cue phrases, copy button & badge.', tag: 'Free Training', accent: 'indigo', icon: IconGraduationCap, cta: 'Start modules' },
     { id: 'learn_quiz', target: 'learn', subTab: 'quiz', title: 'Daily Quiz & FDI Chart', desc: 'Focused 1-by-1 MCQ drill (Easy/Med/Hard) plus an interactive Adult FDI Tooth Chart.', tag: 'Daily Habit', accent: 'indigo', icon: IconBrain, cta: 'Launch studio' },
     { id: 'market', title: 'Equipment Exchange', desc: 'Buy, sell, or lease used chairs, autoclaves, RVG sensors & clinic rooms with auto-WebP upload.', tag: 'Marketplace', accent: 'slate', icon: IconShoppingBag, cta: 'Explore market' },
@@ -202,7 +202,7 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
               <IconBrain size={14} /> Daily Quiz
             </button>
             <button className="btn-primary btn-sm" onClick={() => onNavigate(user.role === 'clinic' ? 'my_clinic' : 'cohorts')}>
-              {user.role === 'clinic' ? 'My Clinic' : 'View Cohorts'}
+              {user.role === 'clinic' ? 'Applicant Inbox' : 'View Cohorts'}
             </button>
           </div>
         </section>

@@ -1824,3 +1824,159 @@ kbd { font-family: inherit; font-size: 0.72rem; font-weight: 700; padding: 1px 6
   .master-detail-layout { grid-template-columns: minmax(280px, 0.92fr) minmax(0, 1.25fr); align-items: start; }
   .job-detail-pane { position: sticky; top: 72px; }
 }
+
+/* V3.4 Applicant Inbox & Chairside Utilities */
+.subtabs-scroll {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.subtabs-scroll button { white-space: nowrap; flex-shrink: 0; }
+.inline-flex-gap { display: inline-flex; align-items: center; gap: 5px; }
+
+.inbox-stack { display: flex; flex-direction: column; gap: 12px; }
+.inbox-card { display: flex; flex-direction: column; gap: 10px; border-left: 3.5px solid #0d9488; }
+.inbox-top { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+.inbox-listing-tag { text-align: right; display: flex; flex-direction: column; gap: 2px; font-size: 0.84rem; }
+.inbox-note { margin: 0; padding: 9px 12px; border-radius: 9px; background: var(--bg); font-size: 0.86rem; color: var(--text); font-style: italic; }
+.inbox-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+
+.la-check-card { display: flex; flex-direction: column; gap: 12px; border-left: 4px solid #059669; }
+.la-check-card.la-warn { border-left-color: #d97706; }
+.la-check-card.la-danger { border-left-color: #dc2626; }
+.la-gauge-wrap { display: flex; flex-direction: column; gap: 5px; }
+.la-gauge-track { position: relative; height: 14px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.la-gauge-fill { height: 100%; background: linear-gradient(90deg, #0d9488, #10b981); transition: width 0.2s ease; }
+.la-gauge-fill.near { background: linear-gradient(90deg, #f59e0b, #d97706); }
+.la-gauge-fill.over { background: linear-gradient(90deg, #ef4444, #b91c1c); }
+.la-gauge-marker { position: absolute; top: 0; bottom: 0; width: 3px; background: #0f172a; transform: translateX(-1px); }
+[data-theme="dark"] .la-gauge-marker { background: #f8fafc; }
+.la-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.la-detail-grid > div { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; font-size: 0.8rem; }
+.la-detail-grid span { color: var(--muted); }
+.la-warnings { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--border-strong); }
+.la-warn-line { display: flex; align-items: flex-start; gap: 7px; font-size: 0.82rem; color: #92400e; }
+[data-theme="dark"] .la-warn-line { color: #fcd34d; }
+
+.followup-list { display: flex; flex-direction: column; gap: 9px; }
+.followup-row {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex-wrap: wrap;
+}
+.followup-row.overdue { border-left: 3.5px solid #dc2626; }
+.followup-row.done { opacity: 0.65; }
+.followup-row.done .followup-main strong { text-decoration: line-through; }
+.followup-main { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 3px; }
+
+
+/* V3.5 Mobile Grid Blowout Fix */
+.main-content,
+.page-transition,
+.home-stack,
+.section-stack,
+.panel-card,
+.card,
+.calc-results-col,
+.cohorts-main-col,
+.cohorts-rail,
+.job-list-col,
+.job-detail-pane,
+.clinic-blueprint-card,
+.batch-ticket,
+.ticket-body,
+.fdi-chart-box,
+.subtabs,
+.table-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.calc-layout > *,
+.academy-layout > *,
+.pack-grid > *,
+.cohorts-split > *,
+.master-detail-layout > *,
+.hero-banner > *,
+.bilingual-grid > *,
+.kpi-row > *,
+.checklist-grid > *,
+.card-grid > *,
+.bento-grid > *,
+.role-grid > *,
+.clinic-blueprint-grid > *,
+.la-detail-grid > * {
+  min-width: 0;
+}
+
+.hero-banner,
+.calc-layout,
+.academy-layout,
+.pack-grid,
+.cohorts-split,
+.master-detail-layout,
+.clinic-blueprint-grid,
+.bilingual-grid,
+.add-task-row,
+.form-grid-2,
+.form-grid-3 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.role-grid { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
+.bento-grid { grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); }
+.card-grid { grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); }
+.kpi-row { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
+.checklist-grid { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
+.la-detail-grid { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+
+.search-input-wrap { min-width: min(210px, 100%); }
+.sponsor-slot-copy { min-width: min(220px, 100%); }
+.assisted-copy { min-width: min(240px, 100%); }
+.spec-main { min-width: min(220px, 100%); }
+.followup-main { min-width: min(180px, 100%); }
+.fdi-row { max-width: 100%; overflow-x: auto; }
+
+@media (max-width: 639px) {
+  .batch-ticket { grid-template-columns: 76px minmax(0, 1fr); }
+  .panel-card, .card { padding: 16px; }
+  .compact-select { min-width: 0; width: 100%; }
+}
+
+@media (min-width: 640px) {
+  .form-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .add-task-row { grid-template-columns: 220px minmax(0, 1fr) auto; }
+}
+
+@media (min-width: 760px) {
+  .clinic-blueprint-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 768px) {
+  .pack-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); }
+  .bilingual-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 900px) {
+  .hero-banner { grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr); }
+  .calc-layout { grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr); }
+  .academy-layout { grid-template-columns: 300px minmax(0, 1fr); }
+}
+
+@media (min-width: 920px) {
+  .cohorts-split { grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.82fr); }
+  .master-detail-layout { grid-template-columns: minmax(280px, 0.92fr) minmax(0, 1.25fr); }
+}

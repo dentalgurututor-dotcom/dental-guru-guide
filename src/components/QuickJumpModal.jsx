@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   IconAward,
+  IconBell,
   IconBrain,
   IconBriefcase,
   IconBuilding,
@@ -12,7 +13,9 @@ import {
   IconMessageCircle,
   IconSearch,
   IconShoppingBag,
+  IconInbox,
   IconStethoscope,
+  IconSyringe,
   IconTooth,
   IconX,
 } from './Icons';
@@ -37,6 +40,8 @@ export default function QuickJumpModal({ user, onClose, onNavigate }) {
       { id: 'jobs', label: 'Open Jobs & Visiting MDS', group: 'Discover', icon: IconBriefcase, tab: 'jobs' },
       { id: 'clinics', label: 'Verified Clinics Directory', group: 'Discover', icon: IconBuilding, tab: 'clinics' },
       { id: 'calc', label: 'Clinic Cost & Fee Calculator', group: 'Clinic Ops', icon: IconCalculator, tab: 'tools', sub: 'calc' },
+      { id: 'la_dose', label: 'LA & Weight-Based Dose Calc', group: 'Chairside', icon: IconSyringe, tab: 'tools', sub: 'la_dose' },
+      { id: 'followup', label: 'Follow-Up & Recall Queue (Local)', group: 'Chairside', icon: IconBell, tab: 'tools', sub: 'followup' },
       { id: 'checklist', label: 'Daily Autoclave & Ops Checklist', group: 'Clinic Ops', icon: IconClipboardCheck, tab: 'tools', sub: 'checklist' },
       { id: 'pack', label: 'Clinic Survival Pack (₹299)', group: 'Clinic Ops', icon: IconFileText, tab: 'tools', sub: 'pack' },
       { id: 'academy', label: 'Assistant Academy (EN / KN / HI)', group: 'Learn', icon: IconGraduationCap, tab: 'learn', sub: 'assistant' },
@@ -46,7 +51,7 @@ export default function QuickJumpModal({ user, onClose, onNavigate }) {
       { id: 'market', label: 'Equipment & Clinic Space Market', group: 'Exchange', icon: IconShoppingBag, tab: 'market' },
     ];
     if (user?.role === 'clinic') {
-      base.push({ id: 'my_clinic', label: 'My Clinic & Host Payouts', group: 'Account', icon: IconAward, tab: 'my_clinic' });
+      base.push({ id: 'my_clinic', label: 'Clinic Applicant Inbox & Payouts', group: 'Account', icon: IconInbox, tab: 'my_clinic' });
     } else if (user) {
       base.push({ id: 'requests', label: 'My Requests & Applications', group: 'Account', icon: IconAward, tab: 'requests' });
     }

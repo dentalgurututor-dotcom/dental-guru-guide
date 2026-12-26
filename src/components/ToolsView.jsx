@@ -20,6 +20,7 @@ import {
   REORDER_STOCK_TEMPLATE,
 } from '../data/survivalPackData';
 import {
+  IconBell,
   IconCalculator,
   IconCheck,
   IconCheckCircle,
@@ -30,12 +31,14 @@ import {
   IconPlus,
   IconPrinter,
   IconRefresh,
+  IconSyringe,
   IconTag,
   IconTrash,
   IconTooth,
   IconX,
 } from './Icons';
 import { FdiToothChart, ProgressRing, SectionBanner } from './UiPrimitives';
+import { FollowUpQueue, LaDoseCalculator } from './ChairsideWidgets';
 
 const CALC_STORAGE_PREFIX = 'dgg_calc_inputs_v3_';
 const CHECK_STORAGE_KEY = 'dgg_checklist_local_v2';
@@ -527,21 +530,33 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
           motif="pulse"
           kicker="Operatory Economics & Safety"
           title="Clinic Operations Suite"
-          subtitle="Live break-even sliders, SVG cost breakdown, autoclave/BMW safety ring & EN/ಕನ್ನಡ printable kit."
+          subtitle="Break-even calculator, LA dose reference, autoclave/BMW checklist, local follow-ups & EN/ಕನ್ನಡ kit."
         />
       </div>
 
-      <div className="subtabs no-print">
+      <div className="subtabs subtabs-scroll no-print">
         <button className={subTab === 'calc' ? 'active' : ''} onClick={() => setSubTab('calc')}>
-          <IconCalculator size={15} /> Cost &amp; Fee Calculator
+          <IconCalculator size={15} /> Cost &amp; Fee Calc
+        </button>
+        <button className={subTab === 'la_dose' ? 'active' : ''} onClick={() => setSubTab('la_dose')}>
+          <IconSyringe size={15} /> LA Dose Calc
         </button>
         <button className={subTab === 'checklist' ? 'active' : ''} onClick={() => setSubTab('checklist')}>
-          <IconClipboardCheck size={15} /> Daily Ops Checklist ({pctDone}%)
+          <IconClipboardCheck size={15} /> Ops Checklist ({pctDone}%)
+        </button>
+        <button className={subTab === 'followup' ? 'active' : ''} onClick={() => setSubTab('followup')}>
+          <IconBell size={15} /> Follow-Up Queue
         </button>
         <button className={subTab === 'pack' ? 'active' : ''} onClick={() => setSubTab('pack')}>
           <IconFileText size={15} /> Survival Pack ({formatINR(SURVIVAL_PACK_CONFIG.price)})
         </button>
       </div>
+
+      {/* NEW: LA & WEIGHT-BASED DOSE CALCULATOR */}
+      {subTab === 'la_dose' && <LaDoseCalculator />}
+
+      {/* NEW: LOCAL-ONLY FOLLOW-UP & RECALL QUEUE */}
+      {subTab === 'followup' && <FollowUpQueue user={user} notify={notify} />}
 
       {/* SUBTAB 1: COST CALCULATOR + SPONSORED LAB QUOTE SLOT */}
       {subTab === 'calc' && (
