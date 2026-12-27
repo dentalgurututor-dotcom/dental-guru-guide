@@ -157,3 +157,34 @@ test('Follow-up date helper & multilingual messages', () => {
   assert.ok(buildFollowUpMessage({ name: 'Asha', visitType: 'ext_d1', clinicName: 'HSR Smile', lang: 'kn' }).includes('ನಮಸ್ಕಾರ'));
   assert.ok(buildFollowUpMessage({ name: 'Ravi', visitType: 'scaling_6m', clinicName: 'HSR Smile', lang: 'hi' }).includes('नमस्ते'));
 });
+
+import { computeBatchEndDate, formatBatchSchedule, getBatchDateStub, isBatchExpired, parseBatchStartDate } from '../src/utils/batchDates.js';
+
+test('Batch date expiry — legacy "Sat 26" created Dec 25, 2026 hides on Sun Dec 27, 2026', () => {
+  const item = { listing_type: 'cohort_2day', schedule_dates: 'Sat 26', created_at: '2026-12-25T09:00:00Z' };
+  assert.equal(parseBatchStartDate(item, '2026-12-27'), '2026-12-26');
+  assert.equal(isBatchExpired(item, '2026-12-25'), false);
+  assert.equal(isBatchExpired(item, '2026-12-26'), false);
+  assert.equal(isBatchExpired(item, '2026-12-27'), true);
+  assert.equal(isBatchExpired(item, '2027-02-15'), true);
+  assert.deepEqual(getBatchDateStub(item, '2026-12-27'), { top: 'SAT', bottom: '26' });
+});
+
+test('Batch date expiry — structured batch_start_date, auto_hide_expired & rollover', () => {
+  const past = { listing_type: 'cohort_2day', batch_start_date: '2026-12-26', batch_end_date: '2026-12-27', auto_hide_expired: true };
+  assert.equal(isBatchExpired(past, '2026-12-27'), true);
+  assert.equal(isBatchExpired({ ...past, auto_hide_expired: false }, '2026-12-27'), false);
+
+  const upcoming = { listing_type: 'cohort_2day', schedule_dates: 'Sat–Sun, Jan 10–11', created_at: '2026-12-27T08:00:00Z' };
+  assert.equal(parseBatchStartDate(upcoming, '2026-12-27'), '2027-01-10');
+  assert.equal(isBatchExpired(upcoming, '2026-12-27'), false);
+
+  const job = { listing_type: 'job_associate', schedule_dates: 'Sat 26' };
+  assert.equal(isBatchExpired(job, '2026-12-27'), false);
+
+  const demo = { isDemo: true, listing_type: 'cohort_2day', batch_start_date: '2020-01-01' };
+  assert.equal(isBatchExpired(demo, '2026-12-27'), false);
+
+  assert.equal(computeBatchEndDate('2027-01-09', 2), '2027-01-10');
+  assert.equal(formatBatchSchedule('2027-01-09', '2027-01-10', '10 AM – 2 PM'), 'Sat–Sun, 9–10 Jan 2027 · 10 AM – 2 PM');
+});
