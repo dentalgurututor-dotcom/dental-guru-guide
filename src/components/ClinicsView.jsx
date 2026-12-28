@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { EQUIPMENT_OPTIONS, safeHttpUrl } from '../config';
 import { EXAMPLE_CLINICS } from '../data/contentData';
 import { useDebounce } from '../utils/useDebounce';
+import { buildDuplicateClinicNames, getClinicBranchHint, matchesLocationSearch, resolveCanonicalArea } from '../utils/locations';
 import { IconBuilding, IconChair, IconCheckCircle, IconExternalLink, IconMapPin, IconRefresh, IconSearch } from './Icons';
 import { PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
 
@@ -17,30 +18,34 @@ export default function ClinicsView({ clinics, listings, loading, showSamples, o
   const source = clinics.length > 0 ? clinics : showSamples ? EXAMPLE_CLINICS : [];
   const usingSamples = clinics.length === 0 && showSamples;
 
+  const dupNames = useMemo(() => buildDuplicateClinicNames(source), [source]);
+
   const zones = useMemo(() => {
-    const map = {};
+    const map = new Map();
     source.forEach((c) => {
-      const z = (c.area || 'Other').trim();
-      map[z] = (map[z] || 0) + 1;
+      const r = resolveCanonicalArea(c.area || 'Other', c.pincode);
+      const existing = map.get(r.canonicalKey);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(r.canonicalKey, { key: r.canonicalKey, name: r.area || 'Other', count: 1 });
+      }
     });
-    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [source]);
 
   const filtered = useMemo(() => {
-    const q = debouncedQuery.trim().toLowerCase();
+    const q = debouncedQuery.trim();
     return source.filter((c) => {
-      if (zoneFilter !== 'All' && (c.area || '').trim() !== zoneFilter) return false;
+      const rArea = resolveCanonicalArea(c.area || 'Other', c.pincode);
+      if (zoneFilter !== 'All' && rArea.canonicalKey !== zoneFilter) return false;
       if (filterMode === 'observers' && !c.accepts_observers) return false;
       if (filterMode === 'verified' && !c.is_verified) return false;
       if (chairFilter === '1-2' && (c.num_chairs || 1) > 2) return false;
       if (chairFilter === '3+' && (c.num_chairs || 1) < 3) return false;
       if (selectedTag && !(c.equipment_tags || []).includes(selectedTag)) return false;
-      if (q) {
-        const hit =
-          c.area?.toLowerCase().includes(q) ||
-          c.pincode?.includes(q) ||
-          c.clinic_name?.toLowerCase().includes(q);
-        if (!hit) return false;
+      if (q && !matchesLocationSearch(q, { area: c.area, pincode: c.pincode, name: c.clinic_name, address: c.address, branchLabel: c.branch_label })) {
+        return false;
       }
       return true;
     });
@@ -65,9 +70,9 @@ export default function ClinicsView({ clinics, listings, loading, showSamples, o
           <button type="button" className={`zone-pill ${zoneFilter === 'All' ? 'active' : ''}`} onClick={() => setZoneFilter('All')}>
             <strong>All Zones</strong><span className="tabular">{source.length}</span>
           </button>
-          {zones.map(([name, count]) => (
-            <button key={name} type="button" className={`zone-pill ${zoneFilter === name ? 'active' : ''}`} onClick={() => setZoneFilter(zoneFilter === name ? 'All' : name)}>
-              <strong>{name}</strong><span className="tabular">{count}</span>
+          {zones.map((z) => (
+            <button key={z.key} type="button" className={`zone-pill ${zoneFilter === z.key ? 'active' : ''}`} onClick={() => setZoneFilter(zoneFilter === z.key ? 'All' : z.key)}>
+              <strong>{z.name}</strong><span className="tabular">{z.count}</span>
             </button>
           ))}
         </div>
@@ -122,6 +127,10 @@ export default function ClinicsView({ clinics, listings, loading, showSamples, o
             const count = c.isDemo ? 0 : listings.filter((l) => l.clinic_id === c.id).length;
             const mapsHref = safeHttpUrl(c.google_maps_url);
             const chairs = Math.min(8, Math.max(1, Number(c.num_chairs || 1)));
+            const canonArea = resolveCanonicalArea(c.area, c.pincode).area;
+            const normName = String(c.clinic_name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+            const hasSameName = (dupNames.get(normName) || 0) > 1;
+            const branchHint = c.branch_label || (hasSameName ? getClinicBranchHint(c) : '');
             return (
               <article key={c.id} className={`clinic-blueprint-card ${c.isDemo ? 'demo-card' : ''}`}>
                 <div className="blueprint-band">
@@ -138,14 +147,18 @@ export default function ClinicsView({ clinics, listings, loading, showSamples, o
                   )}
                 </div>
                 <div className="blueprint-body">
-                  <h3>{c.clinic_name}{c.is_verified && <span className="verified-inline"><IconCheckCircle size={14} /></span>}</h3>
-                  <p className="meta-line"><IconMapPin size={14} /> {c.area} ({c.pincode})</p>
+                  <h3>
+                    {c.clinic_name}
+                    {c.is_verified && <span className="verified-inline"><IconCheckCircle size={14} /></span>}
+                  </h3>
+                  {branchHint && <span className="branch-pill">{branchHint}{hasSameName ? ' · Separate Clinic' : ''}</span>}
+                  <p className="meta-line"><IconMapPin size={14} /> {canonArea} ({c.pincode})</p>
                   <p className="desc">{c.address}</p>
                   {(c.equipment_tags || []).length > 0 && (
                     <div className="tag-row">{c.equipment_tags.map((t) => <span key={t} className="mini-tag">{t}</span>)}</div>
                   )}
                   <div className="card-footer-row">
-                    <button className="btn-primary btn-sm" disabled={c.isDemo} onClick={() => onJumpToSlots(c.clinic_name)}>
+                    <button className="btn-primary btn-sm" disabled={c.isDemo} onClick={() => onJumpToSlots(c)}>
                       {c.isDemo ? 'Sample Profile' : `${count} Open Slot${count === 1 ? '' : 's'}`}
                     </button>
                     {mapsHref && <a className="btn-ghost btn-sm" href={mapsHref} target="_blank" rel="noopener noreferrer">Maps <IconExternalLink size={13} /></a>}

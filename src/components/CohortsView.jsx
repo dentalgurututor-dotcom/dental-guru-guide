@@ -9,6 +9,8 @@ import {
 import { EXAMPLE_COHORTS, LOGBOOK_CASES } from '../data/contentData';
 import { useDebounce } from '../utils/useDebounce';
 import { useBookmarks } from '../utils/useBookmarks';
+import { getBatchDateStub, isBatchExpired } from '../utils/batchDates';
+import { matchesLocationSearch, resolveCanonicalArea } from '../utils/locations';
 import {
   IconAward,
   IconBookmark,
@@ -32,14 +34,7 @@ const OBSERVER_GOALS = [
   'Autoclave & BMW zone flow',
 ];
 
-function parseDateStub(scheduleStr, fallbackDays) {
-  if (!scheduleStr) return { top: `${fallbackDays || 2}D`, bottom: 'OPEN' };
-  const m = scheduleStr.match(/(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[^·,]*?(\d{1,2})/i);
-  if (m) return { top: m[1].toUpperCase(), bottom: m[2] };
-  const d = scheduleStr.match(/\b(\d{1,2})\b/);
-  if (d) return { top: `${fallbackDays || 2}D`, bottom: d[1] };
-  return { top: `${fallbackDays || 2}D`, bottom: 'BATCH' };
-}
+
 
 export default function CohortsView({
   user,
@@ -50,6 +45,8 @@ export default function CohortsView({
   onToggleSamples,
   geoQuery,
   onGeoQuery,
+  clinicFilter,
+  onClearClinicFilter,
   onRefresh,
   onApply,
   onHostCohort,
@@ -84,7 +81,7 @@ export default function CohortsView({
   const debouncedQuery = useDebounce(geoQuery, 300);
 
   const liveCohorts = useMemo(
-    () => listings.filter((l) => COHORT_TYPES.includes(l.listing_type)),
+    () => listings.filter((l) => COHORT_TYPES.includes(l.listing_type) && !isBatchExpired(l)),
     [listings]
   );
 
@@ -104,19 +101,20 @@ export default function CohortsView({
       ) {
         return false;
       }
-      if (q) {
-        const hit =
-          item.clinics?.area?.toLowerCase().includes(q) ||
-          item.clinics?.pincode?.includes(q) ||
-          item.clinics?.clinic_name?.toLowerCase().includes(q) ||
-          item.title?.toLowerCase().includes(q);
-        if (!hit) return false;
-      }
+      if (clinicFilter?.id && item.clinic_id !== clinicFilter.id) return false;
+      if (q && !matchesLocationSearch(q, {
+        area: item.clinics?.area,
+        pincode: item.clinics?.pincode,
+        name: item.clinics?.clinic_name,
+        address: item.clinics?.address,
+        branchLabel: item.clinics?.branch_label,
+        title: item.title,
+      })) return false;
       return true;
     });
-  }, [sourceList, user, formatFilter, savedOnly, bookmarks.savedIds, selectedTag, debouncedQuery]);
+  }, [sourceList, user, formatFilter, savedOnly, bookmarks.savedIds, selectedTag, clinicFilter, debouncedQuery]);
 
-  useEffect(() => { setPage(1); }, [debouncedQuery, formatFilter, selectedTag, savedOnly]);
+  useEffect(() => { setPage(1); }, [debouncedQuery, formatFilter, selectedTag, savedOnly, clinicFilter]);
   const paged = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
 
   const goalsPct = Math.round((checkedGoals.length / OBSERVER_GOALS.length) * 100);
@@ -191,6 +189,13 @@ export default function CohortsView({
         </div>
       </div>
 
+      {clinicFilter && (
+        <div className="banner banner-info banner-flex">
+          <span>Showing batches strictly for <strong>{clinicFilter.label}</strong></span>
+          <button type="button" className="btn-link" onClick={onClearClinicFilter}>Clear clinic filter ×</button>
+        </div>
+      )}
+
       <div className="cohorts-split">
         <div className="cohorts-main-col">
           {usingSamples && (
@@ -229,7 +234,7 @@ export default function CohortsView({
                 const taken = item.isDemo ? item.taken_demo || 0 : seatCounts[item.id] || 0;
                 const left = Math.max(0, maxSeats - taken);
                 const tags = item.case_tags?.length ? item.case_tags : item.clinics?.equipment_tags || [];
-                const stub = parseDateStub(item.schedule_dates, item.duration_days);
+                const stub = getBatchDateStub(item);
                 const saved = bookmarks.isSaved(item.id);
                 return (
                   <article key={item.id} className={`batch-ticket ${item.isDemo ? 'demo-card' : ''}`}>
@@ -265,7 +270,7 @@ export default function CohortsView({
                           {item.clinics?.is_verified && (
                             <span className="verified-inline" title="Verified clinic"><IconCheckCircle size={13} /></span>
                           )}
-                          {' · '}{item.clinics?.area} ({item.clinics?.pincode})
+                          {item.clinics?.branch_label ? ` — ${item.clinics.branch_label}` : ''}{' · '}{resolveCanonicalArea(item.clinics?.area, item.clinics?.pincode).area} ({item.clinics?.pincode})
                         </span>
                       </p>
 

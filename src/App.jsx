@@ -20,6 +20,8 @@ import {
   verifyPassword,
 } from './config';
 import { CircuitBreaker, TTLCache, checkRateLimit, createIdempotencyKey, isMissingColumnError } from './utils/appUtils';
+import { isBatchExpired } from './utils/batchDates';
+import { formatClinicDisplayLabel, resolveCanonicalArea } from './utils/locations';
 import { logEvent } from './utils/logger';
 import {
   IconAward,
@@ -53,6 +55,7 @@ import MarketView from './components/MarketView';
 import MyClinicView from './components/MyClinicView';
 import AdminView from './components/AdminView';
 import QuickJumpModal from './components/QuickJumpModal';
+import AreaAutocomplete from './components/AreaAutocomplete';
 
 const STORAGE_KEY = 'dental_guru_guide_session_v3';
 const publicCache = new TTLCache(30000, 20);
@@ -112,6 +115,7 @@ export default function App() {
   const [dbError, setDbError] = useState('');
   const [circuitBanner, setCircuitBanner] = useState(null);
   const [geoQuery, setGeoQuery] = useState('');
+  const [clinicFilter, setClinicFilter] = useState(null);
 
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -193,6 +197,7 @@ export default function App() {
       return;
     }
     setTab(targetTab);
+    if (targetTab === 'cohorts' && sub !== 'keep_clinic') setClinicFilter(null);
     if (targetTab === 'tools' && sub) setToolsSubTab(sub);
     if (targetTab === 'learn' && sub) setLearnSubTab(sub);
     setShowMoreDrawer(false);
@@ -314,20 +319,54 @@ export default function App() {
         supabase
           .from('listings')
           .select(
-            'id, clinic_id, listing_type, title, description, eligible_roles, student_fee, duration_days, max_seats, schedule_dates, case_tags, salary_info, status, created_at, clinics(id, clinic_name, area, pincode, address, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees)'
+            'id, clinic_id, listing_type, title, description, eligible_roles, student_fee, duration_days, max_seats, schedule_dates, batch_start_date, batch_end_date, auto_hide_expired, case_tags, salary_info, status, created_at, clinics(id, clinic_name, branch_label, area, area_key, pincode, address, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees)'
           )
           .eq('status', 'open')
           .order('created_at', { ascending: false }),
         supabase
           .from('clinics')
-          .select('id, clinic_name, address, area, pincode, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees, created_at')
+          .select('id, clinic_name, branch_label, address, area, area_key, pincode, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees, created_at')
           .order('is_verified', { ascending: false })
           .order('created_at', { ascending: false }),
         supabase.rpc('get_listing_seat_counts'),
       ]);
 
-      if (listRes.error) throw listRes.error;
-      if (clinicRes.error) throw clinicRes.error;
+      let finalListData = listRes.data;
+      if (listRes.error) {
+        if (
+          isMissingColumnError(listRes.error, 'batch_start_date') ||
+          isMissingColumnError(listRes.error, 'batch_end_date') ||
+          isMissingColumnError(listRes.error, 'auto_hide_expired') ||
+          isMissingColumnError(listRes.error, 'branch_label') ||
+          isMissingColumnError(listRes.error, 'area_key')
+        ) {
+          const fbList = await supabase
+            .from('listings')
+            .select(
+              'id, clinic_id, listing_type, title, description, eligible_roles, student_fee, duration_days, max_seats, schedule_dates, case_tags, salary_info, status, created_at, clinics(id, clinic_name, area, pincode, address, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees)'
+            )
+            .eq('status', 'open')
+            .order('created_at', { ascending: false });
+          if (fbList.error) throw fbList.error;
+          finalListData = fbList.data;
+        } else {
+          throw listRes.error;
+        }
+      }
+      let finalClinicData = clinicRes.data;
+      if (clinicRes.error) {
+        if (isMissingColumnError(clinicRes.error, 'branch_label') || isMissingColumnError(clinicRes.error, 'area_key')) {
+          const fbCl = await supabase
+            .from('clinics')
+            .select('id, clinic_name, address, area, pincode, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees, created_at')
+            .order('is_verified', { ascending: false })
+            .order('created_at', { ascending: false });
+          if (fbCl.error) throw fbCl.error;
+          finalClinicData = fbCl.data;
+        } else {
+          throw clinicRes.error;
+        }
+      }
 
       let nextSeatMap = {};
       if (!countRes.error && Array.isArray(countRes.data)) {
@@ -346,8 +385,8 @@ export default function App() {
         }
       }
 
-      const nextListings = listRes.data || [];
-      const nextClinics = clinicRes.data || [];
+      const nextListings = finalListData || [];
+      const nextClinics = finalClinicData || [];
       setListings(nextListings);
       setClinics(nextClinics);
       setSeatCounts(nextSeatMap);
@@ -538,7 +577,8 @@ export default function App() {
       phone: cleanPhone,
       email: cleanEmail,
       role,
-      area: area.trim(),
+      area: resolveCanonicalArea(area, pincode).area,
+      area_key: resolveCanonicalArea(area, pincode).canonicalKey,
       pincode: pincode.trim(),
       password_hash: pwHash,
       reg_number:
@@ -557,7 +597,11 @@ export default function App() {
       payload.bio = bio.trim() || null;
     }
 
-    const { data, error } = await supabase.from('profiles').insert([payload]).select().single();
+    let { data, error } = await supabase.from('profiles').insert([payload]).select().single();
+    if (error && isMissingColumnError(error, 'area_key')) {
+      const { area_key, ...legacyProf } = payload;
+      ({ data, error } = await supabase.from('profiles').insert([legacyProf]).select().single());
+    }
     if (error) {
       const msgLow = String(error.message).toLowerCase();
       if (msgLow.includes('email') && (msgLow.includes('column') || msgLow.includes('schema cache'))) {
@@ -775,6 +819,11 @@ export default function App() {
   async function confirmBooking(e) {
     e.preventDefault();
     if (!activeListing || !user) return;
+    if (isBatchExpired(activeListing)) {
+      notify('This batch date is over and bookings are closed.', 'error');
+      setActiveListing(null);
+      return;
+    }
     setSubmittingBooking(true);
     try {
       const { data: existing } = await supabase
@@ -842,7 +891,7 @@ export default function App() {
 
   const stats = useMemo(
     () => ({
-      cohorts: listings.filter((l) => COHORT_TYPES.includes(l.listing_type)).length,
+      cohorts: listings.filter((l) => COHORT_TYPES.includes(l.listing_type) && !isBatchExpired(l)).length,
       jobs: listings.filter((l) => JOB_TYPES.includes(l.listing_type)).length,
       clinics: clinics.length,
       questions: mentorQuestions.length,
@@ -1004,6 +1053,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 onToggleSamples={toggleSamples}
                 geoQuery={geoQuery}
                 onGeoQuery={setGeoQuery}
+                clinicFilter={clinicFilter}
+                onClearClinicFilter={() => setClinicFilter(null)}
                 onRefresh={() => loadPublicData(true)}
                 onApply={startApplyFlow}
                 onHostCohort={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
@@ -1020,6 +1071,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 onToggleSamples={toggleSamples}
                 geoQuery={geoQuery}
                 onGeoQuery={setGeoQuery}
+                clinicFilter={clinicFilter}
+                onClearClinicFilter={() => setClinicFilter(null)}
                 onRefresh={() => loadPublicData(true)}
                 onApply={startApplyFlow}
                 onJoinAsMds={() => openRoleSignup('mds')}
@@ -1039,9 +1092,13 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 geoQuery={geoQuery}
                 onGeoQuery={setGeoQuery}
                 onRefresh={() => loadPublicData(true)}
-                onJumpToSlots={(clinicName) => {
-                  setGeoQuery(clinicName);
-                  navigate('cohorts');
+                onJumpToSlots={(clinicObj) => {
+                  setClinicFilter({
+                    id: clinicObj.id,
+                    label: formatClinicDisplayLabel(clinicObj),
+                  });
+                  setGeoQuery('');
+                  navigate('cohorts', 'keep_clinic');
                 }}
                 onAddClinic={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
               />
@@ -1365,7 +1422,14 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                   <option value="assistant">Dental Assistant (Training &amp; Jobs)</option>
                 </select>
                 <div className="form-grid-2">
-                  <input placeholder="Area (e.g. HSR Layout)" value={area} onChange={(e) => setArea(e.target.value)} required />
+                  <AreaAutocomplete
+                    value={area}
+                    pincode={pincode}
+                    onChange={setArea}
+                    onPickPincode={(pin) => { if (!pincode.trim()) setPincode(pin); }}
+                    placeholder="Area (e.g. HSR Layout)"
+                    required
+                  />
                   <input placeholder="Pin Code (e.g. 560102)" value={pincode} onChange={(e) => setPincode(e.target.value)} required />
                 </div>
                 {role !== 'student_intern' && role !== 'assistant' && (

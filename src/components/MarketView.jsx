@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useDebounce } from '../utils/useDebounce';
 import { useBookmarks } from '../utils/useBookmarks';
-import { checkRateLimit } from '../utils/appUtils';
+import { checkRateLimit, isMissingColumnError } from '../utils/appUtils';
 import { convertFileToWebP } from '../utils/imageWebp';
 import { PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
+import AreaAutocomplete from './AreaAutocomplete';
+import { matchesLocationSearch, resolveCanonicalArea } from '../utils/locations';
 import { supabase } from '../supabaseClient';
 import {
   MARKET_CATEGORIES,
@@ -66,14 +68,7 @@ export default function MarketView({
     return source.filter((m) => {
       if (typeFilter !== 'all' && m.item_type !== typeFilter) return false;
       if (catFilter && m.category !== catFilter) return false;
-      if (q) {
-        const hit =
-          m.title?.toLowerCase().includes(q) ||
-          m.area?.toLowerCase().includes(q) ||
-          m.city?.toLowerCase().includes(q) ||
-          m.category?.toLowerCase().includes(q);
-        if (!hit) return false;
-      }
+      if (q && !matchesLocationSearch(q, { area: m.area, name: m.city, title: `${m.title || ''} ${m.category || ''}` })) return false;
       return true;
     });
   }, [source, typeFilter, catFilter, debouncedQuery]);
@@ -98,23 +93,28 @@ export default function MarketView({
       return;
     }
     setSubmitting(true);
-    const { error } = await supabase.from('marketplace_items').insert([
-      {
-        seller_id: user?.id || null,
-        seller_name: sellerName.trim(),
-        seller_phone: normalizePhone(phone),
-        item_type: itemType,
-        category,
-        title: title.trim(),
-        description: desc.trim(),
-        price: Number(price || 0),
-        condition,
-        area: area.trim(),
-        city: city.trim() || 'Bengaluru',
-        image_url: cleanImg,
-        status: 'open',
-      },
-    ]);
+    const rArea = resolveCanonicalArea(area);
+    const mktRow = {
+      seller_id: user?.id || null,
+      seller_name: sellerName.trim(),
+      seller_phone: normalizePhone(phone),
+      item_type: itemType,
+      category,
+      title: title.trim(),
+      description: desc.trim(),
+      price: Number(price || 0),
+      condition,
+      area: rArea.area,
+      area_key: rArea.canonicalKey,
+      city: city.trim() || 'Bengaluru',
+      image_url: cleanImg,
+      status: 'open',
+    };
+    let { error } = await supabase.from('marketplace_items').insert([mktRow]);
+    if (error && isMissingColumnError(error, 'area_key')) {
+      const { area_key, ...legacyMkt } = mktRow;
+      ({ error } = await supabase.from('marketplace_items').insert([legacyMkt]));
+    }
     setSubmitting(false);
     if (error) {
       notify(`Could not post listing: ${error.message}`, 'error');
@@ -243,7 +243,7 @@ export default function MarketView({
                 </div>
                 <h3>{m.title}</h3>
                 <p className="meta-line">
-                  <IconMapPin size={14} /> {m.area}, {m.city || 'Bengaluru'} · {m.condition}
+                  <IconMapPin size={14} /> {resolveCanonicalArea(m.area).area}, {m.city || 'Bengaluru'} · {m.condition}
                 </p>
                 <p className="desc">{m.description}</p>
                 <span className="mini-tag" style={{ alignSelf: 'flex-start' }}>{m.category}</span>
@@ -280,7 +280,7 @@ export default function MarketView({
               <div className="price tabular" style={{ fontSize: '1.3rem' }}>
                 {previewItem.price > 0 ? `${formatINR(previewItem.price)}${previewItem.item_type === 'rent' ? '/mo' : ''}` : 'Ask Price'}
               </div>
-              <p className="meta-line"><IconMapPin size={14} /> {previewItem.area}, {previewItem.city || 'Bengaluru'}</p>
+              <p className="meta-line"><IconMapPin size={14} /> {resolveCanonicalArea(previewItem.area).area}, {previewItem.city || 'Bengaluru'}</p>
               <p className="desc">{previewItem.description}</p>
               <button className="btn-ghost btn-block" onClick={() => setPreviewItem(null)}>Close Preview</button>
             </div>
@@ -318,7 +318,7 @@ export default function MarketView({
                 </select>
               </div>
               <div className="form-grid-2">
-                <input placeholder="Area (e.g. HSR Layout)" value={area} onChange={(e) => setArea(e.target.value)} required />
+                <AreaAutocomplete value={area} onChange={setArea} placeholder="Area (e.g. HSR Layout)" required />
                 <input placeholder="City" value={city} onChange={(e) => setCity(e.target.value)} required />
               </div>
               <div className="form-grid-2">

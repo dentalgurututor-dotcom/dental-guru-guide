@@ -12,6 +12,8 @@ import {
   normalizePhone,
 } from '../config';
 import { useDebounce } from '../utils/useDebounce';
+import { isMissingColumnError } from '../utils/appUtils';
+import { computeBatchEndDate, formatBatchSchedule, getLocalTodayIso, isBatchExpired, parseBatchStartDate } from '../utils/batchDates';
 import {
   IconCheckCircle,
   IconDownload,
@@ -21,8 +23,11 @@ import {
   IconPlus,
   IconRefresh,
   IconSearch,
+  IconX,
 } from './Icons';
 import { EmptyState, PaginationBar, SectionBanner, SkeletonRows } from './UiPrimitives';
+import AreaAutocomplete from './AreaAutocomplete';
+import { resolveCanonicalArea } from '../utils/locations';
 
 const CONFIRMED_STATUSES = ['approved', 'paid', 'completed'];
 
@@ -31,6 +36,9 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
 
   // Clinic profile create fields
   const [clinicName, setClinicName] = useState('');
+  const [clinicBranch, setClinicBranch] = useState('');
+  const [clinicArea, setClinicArea] = useState(() => resolveCanonicalArea(user?.area || '', user?.pincode || '').area);
+  const [clinicPincode, setClinicPincode] = useState(user?.pincode || '');
   const [clinicAddress, setClinicAddress] = useState('');
   const [clinicMapsUrl, setClinicMapsUrl] = useState('');
   const [clinicPhone, setClinicPhone] = useState('');
@@ -42,6 +50,15 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
   // Publish listing fields
   const [newType, setNewType] = useState('cohort_2day');
   const [newSchedule, setNewSchedule] = useState('');
+  const [newStartDate, setNewStartDate] = useState('');
+  const [newEndDate, setNewEndDate] = useState('');
+  const [newTimings, setNewTimings] = useState('');
+  const [newAutoHide, setNewAutoHide] = useState(true);
+  const [rescheduleRow, setRescheduleRow] = useState(null);
+  const [reschedStart, setReschedStart] = useState('');
+  const [reschedEnd, setReschedEnd] = useState('');
+  const [reschedTimings, setReschedTimings] = useState('');
+  const [reschedAutoHide, setReschedAutoHide] = useState(true);
   const [newDesc, setNewDesc] = useState('');
   const [newSalary, setNewSalary] = useState('');
   const [newMaxSeats, setNewMaxSeats] = useState(4);
@@ -201,26 +218,28 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
 
   async function handleCreateClinic(e) {
     e.preventDefault();
-    const { data, error } = await supabase
-      .from('clinics')
-      .insert([
-        {
-          owner_id: user.id,
-          clinic_name: clinicName.trim(),
-          address: clinicAddress.trim(),
-          area: user.area,
-          pincode: user.pincode,
-          phone: normalizePhone(clinicPhone || user.phone),
-          google_maps_url: clinicMapsUrl.trim() || null,
-          num_chairs: Number(numChairs) || 1,
-          equipment_tags: clinicEquipment,
-          accepts_observers: acceptsObservers,
-          accepts_mentees: acceptsMentees,
-          is_verified: false,
-        },
-      ])
-      .select()
-      .single();
+    const resolvedLoc = resolveCanonicalArea(clinicArea || user.area, clinicPincode || user.pincode);
+    const clinicRow = {
+      owner_id: user.id,
+      clinic_name: clinicName.trim(),
+      branch_label: clinicBranch.trim() || null,
+      address: clinicAddress.trim(),
+      area: resolvedLoc.area,
+      area_key: resolvedLoc.canonicalKey,
+      pincode: (clinicPincode || user.pincode || resolvedLoc.primaryPincode || '').trim(),
+      phone: normalizePhone(clinicPhone || user.phone),
+      google_maps_url: clinicMapsUrl.trim() || null,
+      num_chairs: Number(numChairs) || 1,
+      equipment_tags: clinicEquipment,
+      accepts_observers: acceptsObservers,
+      accepts_mentees: acceptsMentees,
+      is_verified: false,
+    };
+    let { data, error } = await supabase.from('clinics').insert([clinicRow]).select().single();
+    if (error && (isMissingColumnError(error, 'area_key') || isMissingColumnError(error, 'branch_label'))) {
+      const { area_key, branch_label, ...legacyCl } = clinicRow;
+      ({ data, error } = await supabase.from('clinics').insert([legacyCl]).select().single());
+    }
 
     if (error) {
       notify(`Could not save clinic: ${error.message}`, 'error');
@@ -233,23 +252,54 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
   async function handlePublishListing(e) {
     e.preventDefault();
     const preset = PACKAGE_PRESETS[newType];
-    const { error } = await supabase.from('listings').insert([
-      {
-        clinic_id: myClinic.id,
-        listing_type: newType,
-        title: preset.label,
-        description: newDesc.trim() || `${preset.label} hosted at ${myClinic.clinic_name}.`,
-        eligible_roles: preset.roles,
-        student_fee: preset.fee,
-        clinic_payout: preset.payout,
-        duration_days: preset.days,
-        max_seats: preset.isJob ? 1 : Number(newMaxSeats) || 4,
-        schedule_dates: newSchedule.trim() || null,
-        case_tags: preset.isJob ? [] : newCaseTags,
-        salary_info: preset.isJob ? newSalary.trim() || 'Discuss directly' : null,
-        status: 'open',
-      },
-    ]);
+    const todayIso = getLocalTodayIso();
+    let finalSchedule = newSchedule.trim() || null;
+    let finalEndDate = newEndDate;
+
+    if (!preset.isJob) {
+      if (!newStartDate) {
+        notify('Please pick a Batch Start Date.', 'error');
+        return;
+      }
+      if (newStartDate < todayIso) {
+        notify('Batch Start Date cannot be in the past.', 'error');
+        return;
+      }
+      finalEndDate = newEndDate && newEndDate >= newStartDate ? newEndDate : computeBatchEndDate(newStartDate, preset.days);
+      finalSchedule = formatBatchSchedule(newStartDate, finalEndDate, newTimings);
+    }
+
+    const rowPayload = {
+      clinic_id: myClinic.id,
+      listing_type: newType,
+      title: preset.label,
+      description: newDesc.trim() || `${preset.label} hosted at ${myClinic.clinic_name}.`,
+      eligible_roles: preset.roles,
+      student_fee: preset.fee,
+      clinic_payout: preset.payout,
+      duration_days: preset.days,
+      max_seats: preset.isJob ? 1 : Number(newMaxSeats) || 4,
+      schedule_dates: finalSchedule,
+      case_tags: preset.isJob ? [] : newCaseTags,
+      salary_info: preset.isJob ? newSalary.trim() || 'Discuss directly' : null,
+      status: 'open',
+    };
+    if (!preset.isJob) {
+      rowPayload.batch_start_date = newStartDate;
+      rowPayload.batch_end_date = finalEndDate;
+      rowPayload.auto_hide_expired = newAutoHide;
+    }
+
+    let { error } = await supabase.from('listings').insert([rowPayload]);
+    if (
+      error &&
+      (isMissingColumnError(error, 'batch_start_date') ||
+        isMissingColumnError(error, 'batch_end_date') ||
+        isMissingColumnError(error, 'auto_hide_expired'))
+    ) {
+      const { batch_start_date, batch_end_date, auto_hide_expired, ...legacyPayload } = rowPayload;
+      ({ error } = await supabase.from('listings').insert([legacyPayload]));
+    }
 
     if (error) {
       notify(`Error publishing: ${error.message}`, 'error');
@@ -281,10 +331,60 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
 
     setNewDesc('');
     setNewSchedule('');
+    setNewStartDate('');
+    setNewEndDate('');
+    setNewTimings('');
+    setNewAutoHide(true);
     setNewSalary('');
     setWantAssisted(false);
     await loadClinicWorkspace(myClinic.id);
     onListingCreated(preset.isJob ? 'jobs' : 'cohorts');
+  }
+
+  function openReschedule(listing) {
+    const todayIso = getLocalTodayIso();
+    const parsedStart = parseBatchStartDate(listing, todayIso);
+    const startVal = parsedStart && parsedStart >= todayIso ? parsedStart : todayIso;
+    setReschedStart(startVal);
+    setReschedEnd(listing.batch_end_date && listing.batch_end_date >= startVal ? listing.batch_end_date : computeBatchEndDate(startVal, listing.duration_days || 2));
+    setReschedTimings('');
+    setReschedAutoHide(listing.auto_hide_expired !== false);
+    setRescheduleRow(listing);
+  }
+
+  async function handleSaveReschedule(e) {
+    e.preventDefault();
+    if (!rescheduleRow || !reschedStart) return;
+    if (reschedStart < getLocalTodayIso()) {
+      notify('Pick today or a future date.', 'error');
+      return;
+    }
+    const endVal = reschedEnd && reschedEnd >= reschedStart ? reschedEnd : computeBatchEndDate(reschedStart, rescheduleRow.duration_days || 2);
+    const nextSchedule = formatBatchSchedule(reschedStart, endVal, reschedTimings);
+    const updatePayload = {
+      schedule_dates: nextSchedule,
+      batch_start_date: reschedStart,
+      batch_end_date: endVal,
+      auto_hide_expired: reschedAutoHide,
+      status: 'open',
+    };
+    let { error } = await supabase.from('listings').update(updatePayload).eq('id', rescheduleRow.id);
+    if (
+      error &&
+      (isMissingColumnError(error, 'batch_start_date') ||
+        isMissingColumnError(error, 'batch_end_date') ||
+        isMissingColumnError(error, 'auto_hide_expired'))
+    ) {
+      ({ error } = await supabase.from('listings').update({ schedule_dates: nextSchedule, status: 'open' }).eq('id', rescheduleRow.id));
+    }
+    if (error) {
+      notify(`Could not reschedule: ${error.message}`, 'error');
+      return;
+    }
+    setRescheduleRow(null);
+    notify('Batch rescheduled and set live!');
+    await loadClinicWorkspace(myClinic.id);
+    onListingCreated('cohorts');
   }
 
   const step1Done = Boolean(myClinic);
@@ -327,10 +427,20 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
             </div>
             <div className="form-grid-2">
               <input placeholder="Clinic Name *" value={clinicName} onChange={(e) => setClinicName(e.target.value)} required />
-              <input placeholder="Number of Chairs *" type="number" min="1" max="20" value={numChairs} onChange={(e) => setNumChairs(e.target.value)} required />
+              <input placeholder="Branch / Sector Label (optional, e.g. Sector 1)" value={clinicBranch} onChange={(e) => setClinicBranch(e.target.value)} />
+              <AreaAutocomplete
+                value={clinicArea}
+                pincode={clinicPincode}
+                onChange={setClinicArea}
+                onPickPincode={(pin) => { if (!clinicPincode.trim()) setClinicPincode(pin); }}
+                placeholder="Clinic Area * (e.g. HSR Layout)"
+                required
+              />
+              <input placeholder="Pin Code *" value={clinicPincode} onChange={(e) => setClinicPincode(e.target.value)} required />
               <input className="span-2" placeholder="Full Clinic Address *" value={clinicAddress} onChange={(e) => setClinicAddress(e.target.value)} required />
+              <input placeholder="Number of Chairs *" type="number" min="1" max="20" value={numChairs} onChange={(e) => setNumChairs(e.target.value)} required />
               <input placeholder="Clinic WhatsApp (optional)" value={clinicPhone} onChange={(e) => setClinicPhone(e.target.value)} />
-              <input placeholder="Google Maps Link (optional)" value={clinicMapsUrl} onChange={(e) => setClinicMapsUrl(e.target.value)} />
+              <input className="span-2" placeholder="Google Maps Link (optional)" value={clinicMapsUrl} onChange={(e) => setClinicMapsUrl(e.target.value)} />
             </div>
 
             <label className="field-label">Modern Cases &amp; Equipment Available</label>
@@ -513,7 +623,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
               <div className="panel-card form-stack">
                 <div className="panel-head-inline">
                   <div>
-                    <h2>{myClinic.clinic_name}</h2>
+                    <h2>{myClinic.clinic_name}{myClinic.branch_label ? ` — ${myClinic.branch_label}` : ''}</h2>
                     <p className="muted">
                       {myClinic.area} ({myClinic.pincode}) · {myClinic.num_chairs} Chairs ·{' '}
                       {myClinic.is_verified ? <span className="verified-inline"><IconCheckCircle size={13} /> Verified</span> : 'Verification Pending'}
@@ -535,7 +645,16 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                 <form onSubmit={handlePublishListing} className="form-stack publish-box">
                   <h3>Publish a Cohort Batch or Job Opening</h3>
                   <div className="form-grid-2">
-                    <select value={newType} onChange={(e) => setNewType(e.target.value)}>
+                    <select
+                      value={newType}
+                      onChange={(e) => {
+                        const nextType = e.target.value;
+                        setNewType(nextType);
+                        if (!PACKAGE_PRESETS[nextType].isJob && newStartDate) {
+                          setNewEndDate(computeBatchEndDate(newStartDate, PACKAGE_PRESETS[nextType].days));
+                        }
+                      }}
+                    >
                       <option value="cohort_2day">2-Day Weekend Intensive — Host payout {formatINR(3500)} flat (up to 4)</option>
                       <option value="cohort_7day">7-Day Immersion — Host payout {formatINR(5500)} flat (up to 4)</option>
                       <option value="mentorship">15-Day BDS Mentorship — Host payout {formatINR(3500)}/mentee</option>
@@ -543,14 +662,51 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                       <option value="job_visiting_mds">Hire Visiting MDS Specialist (Free Listing)</option>
                       <option value="job_assistant">Hire Dental Assistant (Free Listing)</option>
                     </select>
-                    <input placeholder="Dates / Timings (e.g. Sat–Sun, Jan 10–11 · 10 AM–2 PM)" value={newSchedule} onChange={(e) => setNewSchedule(e.target.value)} />
+                    {PACKAGE_PRESETS[newType].isJob ? (
+                      <input placeholder="Timings / Days (e.g. Full-Time · Tue–Sun)" value={newSchedule} onChange={(e) => setNewSchedule(e.target.value)} />
+                    ) : (
+                      <label className="input-group">
+                        <span>Batch Start Date *</span>
+                        <input
+                          type="date"
+                          min={getLocalTodayIso()}
+                          value={newStartDate}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setNewStartDate(val);
+                            setNewEndDate(computeBatchEndDate(val, PACKAGE_PRESETS[newType].days));
+                          }}
+                          required
+                        />
+                      </label>
+                    )}
                     {PACKAGE_PRESETS[newType].isJob ? (
                       <input placeholder="Pay / Case Split (e.g. ₹22k–₹28k/mo)" value={newSalary} onChange={(e) => setNewSalary(e.target.value)} />
                     ) : (
+                      <label className="input-group">
+                        <span>Batch End Date (Auto)</span>
+                        <input
+                          type="date"
+                          min={newStartDate || getLocalTodayIso()}
+                          value={newEndDate}
+                          onChange={(e) => setNewEndDate(e.target.value)}
+                        />
+                      </label>
+                    )}
+                    {!PACKAGE_PRESETS[newType].isJob && (
+                      <input placeholder="Timings (e.g. 10 AM – 2 PM)" value={newTimings} onChange={(e) => setNewTimings(e.target.value)} />
+                    )}
+                    {!PACKAGE_PRESETS[newType].isJob && (
                       <input type="number" min="1" max="6" placeholder="Max Seats" value={newMaxSeats} onChange={(e) => setNewMaxSeats(e.target.value)} />
                     )}
-                    <input placeholder="Expected cases or role details..." value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
+                    <input className={!PACKAGE_PRESETS[newType].isJob ? 'span-2' : ''} placeholder="Expected cases or role details..." value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
                   </div>
+                  {!PACKAGE_PRESETS[newType].isJob && (
+                    <label className="inline-check">
+                      <input type="checkbox" checked={newAutoHide} onChange={(e) => setNewAutoHide(e.target.checked)} />
+                      <span>Auto-hide this batch from the public list once the scheduled date is over</span>
+                    </label>
+                  )}
 
                   {PACKAGE_PRESETS[newType].isJob ? (
                     <div className="assisted-toggle-box">
@@ -607,7 +763,20 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                                   {appCount} view
                                 </button>
                               </td>
-                              <td><span className={`status-pill status-${l.status === 'open' ? 'approved' : 'pending'}`}>{l.status}</span></td>
+                              <td>
+                                <div className="badge-row">
+                                  {isBatchExpired(l) && l.status === 'open' ? (
+                                    <span className="status-pill status-cancelled">Expired</span>
+                                  ) : (
+                                    <span className={`status-pill status-${l.status === 'open' ? 'approved' : 'pending'}`}>{l.status}</span>
+                                  )}
+                                  {!isJob && (
+                                    <button type="button" className="btn-link small" onClick={() => openReschedule(l)}>
+                                      Reschedule
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
                             </tr>
                           );
                         })}
@@ -619,6 +788,48 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
             </div>
           )}
         </>
+      )}
+
+      {rescheduleRow && (
+        <div className="modal-backdrop" onClick={() => setRescheduleRow(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Reschedule Batch</h2>
+              <button className="icon-close" onClick={() => setRescheduleRow(null)}><IconX size={18} /></button>
+            </div>
+            <p className="muted small" style={{ marginBottom: 12 }}>
+              <strong>{rescheduleRow.title}</strong> — pick a new upcoming date to show it on the Cohorts list again.
+            </p>
+            <form onSubmit={handleSaveReschedule} className="form-stack">
+              <div className="form-grid-2">
+                <label className="input-group">
+                  <span>New Start Date *</span>
+                  <input
+                    type="date"
+                    min={getLocalTodayIso()}
+                    value={reschedStart}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setReschedStart(val);
+                      setReschedEnd(computeBatchEndDate(val, rescheduleRow.duration_days || 2));
+                    }}
+                    required
+                  />
+                </label>
+                <label className="input-group">
+                  <span>New End Date</span>
+                  <input type="date" min={reschedStart || getLocalTodayIso()} value={reschedEnd} onChange={(e) => setReschedEnd(e.target.value)} />
+                </label>
+              </div>
+              <input placeholder="Timings (optional, e.g. 10 AM – 2 PM)" value={reschedTimings} onChange={(e) => setReschedTimings(e.target.value)} />
+              <label className="inline-check">
+                <input type="checkbox" checked={reschedAutoHide} onChange={(e) => setReschedAutoHide(e.target.checked)} />
+                <span>Auto-hide once start date passes</span>
+              </label>
+              <button type="submit" className="btn-primary btn-block">Save New Date &amp; Set Live</button>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

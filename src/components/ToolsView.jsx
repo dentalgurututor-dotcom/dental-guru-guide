@@ -39,6 +39,8 @@ import {
 } from './Icons';
 import { FdiToothChart, ProgressRing, SectionBanner } from './UiPrimitives';
 import { FollowUpQueue, LaDoseCalculator } from './ChairsideWidgets';
+import AreaAutocomplete from './AreaAutocomplete';
+import { resolveCanonicalArea } from '../utils/locations';
 
 const CALC_STORAGE_PREFIX = 'dgg_calc_inputs_v3_';
 const CHECK_STORAGE_KEY = 'dgg_checklist_local_v2';
@@ -161,7 +163,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
       name: labName.trim(),
       clinic_name: labClinic.trim() || null,
       phone: cleanPhone,
-      area: labArea.trim() || null,
+      area: resolveCanonicalArea(labArea).area || null,
       plan_code: 'lab_zirconia',
       amount: 0,
       idempotency_key: createIdempotencyKey(),
@@ -1096,7 +1098,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
               </div>
               <div className="form-grid-2">
                 <input type="tel" placeholder="WhatsApp Number *" value={labPhone} onChange={(e) => setLabPhone(e.target.value)} required />
-                <input placeholder="Area / Pin Code *" value={labArea} onChange={(e) => setLabArea(e.target.value)} required />
+                <AreaAutocomplete value={labArea} onChange={setLabArea} placeholder="Area / Pin Code *" required />
               </div>
               <label className="input-group">
                 <span>Monthly Case Volume</span>

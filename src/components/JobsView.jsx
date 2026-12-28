@@ -29,6 +29,8 @@ import {
   IconX,
 } from './Icons';
 import { PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
+import AreaAutocomplete from './AreaAutocomplete';
+import { matchesLocationSearch, resolveCanonicalArea } from '../utils/locations';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -94,14 +96,7 @@ export default function JobsView({
     const q = debouncedQuery.trim().toLowerCase();
     return jobsSource.filter((item) => {
       if (roleFilter !== 'all' && item.listing_type !== roleFilter) return false;
-      if (q) {
-        const hit =
-          item.clinics?.area?.toLowerCase().includes(q) ||
-          item.clinics?.pincode?.includes(q) ||
-          item.clinics?.clinic_name?.toLowerCase().includes(q) ||
-          item.title?.toLowerCase().includes(q);
-        if (!hit) return false;
-      }
+      if (q && !matchesLocationSearch(q, { area: item.clinics?.area, pincode: item.clinics?.pincode, name: item.clinics?.clinic_name, address: item.clinics?.address, branchLabel: item.clinics?.branch_label, title: item.title })) return false;
       return true;
     });
   }, [jobsSource, roleFilter, debouncedQuery]);
@@ -113,14 +108,7 @@ export default function JobsView({
     const q = debouncedQuery.trim().toLowerCase();
     return mdsSource.filter((c) => {
       if (specFilter && (c.specialty || '').toLowerCase() !== specFilter.toLowerCase()) return false;
-      if (q) {
-        const hit =
-          c.full_name?.toLowerCase().includes(q) ||
-          c.area?.toLowerCase().includes(q) ||
-          c.pincode?.includes(q) ||
-          c.specialty?.toLowerCase().includes(q);
-        if (!hit) return false;
-      }
+      if (q && !matchesLocationSearch(q, { area: c.area, pincode: c.pincode, name: c.full_name, title: c.specialty })) return false;
       return true;
     });
   }, [mdsSource, specFilter, debouncedQuery]);
@@ -162,7 +150,7 @@ export default function JobsView({
       name: hireName.trim(),
       clinic_name: hireClinic.trim() || null,
       phone: cleanPhone,
-      area: hireArea.trim() || null,
+      area: resolveCanonicalArea(hireArea).area || null,
       plan_code: plan.code,
       amount: plan.amount,
       idempotency_key: createIdempotencyKey(),
@@ -303,7 +291,7 @@ export default function JobsView({
                       </div>
                       <strong>{item.title}</strong>
                       <div className="muted small">
-                        {item.clinics?.clinic_name} · {item.clinics?.area}{saved && ' · ★ Saved'}
+                        {item.clinics?.clinic_name}{item.clinics?.branch_label ? ` — ${item.clinics.branch_label}` : ''} · {resolveCanonicalArea(item.clinics?.area, item.clinics?.pincode).area}{saved && ' · ★ Saved'}
                       </div>
                     </button>
                   );
@@ -325,7 +313,7 @@ export default function JobsView({
 
                   <h2 className="detail-job-title">{activeJob.title}</h2>
                   <div className="detail-meta-grid">
-                    <span><IconMapPin size={14} /> <strong>{activeJob.clinics?.clinic_name}</strong>{activeJob.clinics?.is_verified && <span className="verified-inline"><IconCheckCircle size={13} /></span>} · {activeJob.clinics?.area} ({activeJob.clinics?.pincode})</span>
+                    <span><IconMapPin size={14} /> <strong>{activeJob.clinics?.clinic_name}{activeJob.clinics?.branch_label ? ` — ${activeJob.clinics.branch_label}` : ''}</strong>{activeJob.clinics?.is_verified && <span className="verified-inline"><IconCheckCircle size={13} /></span>} · {resolveCanonicalArea(activeJob.clinics?.area, activeJob.clinics?.pincode).area} ({activeJob.clinics?.pincode})</span>
                     {activeJob.schedule_dates && <span><IconClock size={14} /> {activeJob.schedule_dates}</span>}
                   </div>
                   <div className="detail-pay-pill">{activeJob.salary_info || 'Pay / Case Split: Discuss directly'}</div>
@@ -389,7 +377,7 @@ export default function JobsView({
                       </div>
                       <h3>{c.full_name}</h3>
                       <p className="meta-line">
-                        <IconMapPin size={14} /> {c.area} ({c.pincode}){c.experience_years ? ` · ${c.experience_years} yrs exp.` : ''}
+                        <IconMapPin size={14} /> {resolveCanonicalArea(c.area, c.pincode).area} ({c.pincode}){c.experience_years ? ` · ${c.experience_years} yrs exp.` : ''}
                       </p>
                       <p className="desc">{c.bio || `Available for visiting ${c.specialty || 'specialist'} consultations across nearby clinics.`}</p>
                       <div className="weekday-strip" aria-label="Availability days">
@@ -451,7 +439,7 @@ export default function JobsView({
               </div>
               <div className="form-grid-2">
                 <input type="tel" placeholder="WhatsApp Number *" value={hirePhone} onChange={(e) => setHirePhone(e.target.value)} required />
-                <input placeholder="Clinic Area *" value={hireArea} onChange={(e) => setHireArea(e.target.value)} required />
+                <AreaAutocomplete value={hireArea} onChange={setHireArea} placeholder="Clinic Area *" required />
               </div>
               <textarea rows="2" placeholder="Timings, experience needed, expected pay / case split..." value={hireNotes} onChange={(e) => setHireNotes(e.target.value)} />
               <button type="submit" className="btn-primary btn-block" disabled={submittingHire}>

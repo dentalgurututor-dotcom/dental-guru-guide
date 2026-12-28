@@ -3,6 +3,10 @@ import { useDebounce } from '../utils/useDebounce';
 import { checkRateLimit } from '../utils/appUtils';
 import { getLatencyStats, getRecentLogs, logEvent } from '../utils/logger';
 import { PaginationBar } from './UiPrimitives';
+import { isBatchExpired } from '../utils/batchDates';
+import AreaAutocomplete from './AreaAutocomplete';
+import { isMissingColumnError } from '../utils/appUtils';
+import { buildDuplicateClinicNames, resolveCanonicalArea } from '../utils/locations';
 import { supabase } from '../supabaseClient';
 import {
   ADMIN_PIN,
@@ -37,6 +41,12 @@ export default function AdminView({
   const [pinInput, setPinInput] = useState('');
   const [subTab, setSubTab] = useState('bookings');
   const [revFilter, setRevFilter] = useState('all');
+  const [listingFilter, setListingFilter] = useState('all');
+  const [standardizing, setStandardizing] = useState(false);
+  const [editingClinic, setEditingClinic] = useState(null);
+  const [editArea, setEditArea] = useState('');
+  const [editPin, setEditPin] = useState('');
+  const [editBranch, setEditBranch] = useState('');
   const [adminSearch, setAdminSearch] = useState('');
   const [page, setPage] = useState(1);
   const [healthTick, setHealthTick] = useState(0);
@@ -207,6 +217,76 @@ export default function AdminView({
   const revApprovedTotal = revRequests
     .filter((r) => ['approved', 'paid', 'completed'].includes(r.status))
     .reduce((acc, r) => acc + Number(r.amount || 0), 0);
+  const duplicateClinicNames = useMemo(() => buildDuplicateClinicNames(clinics), [clinics]);
+
+  const messyClinics = useMemo(
+    () => clinics.filter((c) => {
+      const r = resolveCanonicalArea(c.area, c.pincode);
+      return r.area && r.area !== c.area;
+    }),
+    [clinics]
+  );
+
+  const messyProfiles = useMemo(
+    () => profiles.filter((p) => {
+      const r = resolveCanonicalArea(p.area, p.pincode);
+      return r.area && r.area !== p.area;
+    }),
+    [profiles]
+  );
+
+  async function standardizeAllAreas(table) {
+    const rows = table === 'clinics' ? messyClinics : messyProfiles;
+    if (rows.length === 0) return;
+    setStandardizing(true);
+    let updated = 0;
+    for (const row of rows) {
+      const r = resolveCanonicalArea(row.area, row.pincode);
+      const upd = { area: r.area, area_key: r.canonicalKey };
+      let { error } = await supabase.from(table).update(upd).eq('id', row.id);
+      if (error && isMissingColumnError(error, 'area_key')) {
+        ({ error } = await supabase.from(table).update({ area: r.area }).eq('id', row.id));
+      }
+      if (!error) updated += 1;
+    }
+    setStandardizing(false);
+    logEvent('info', 'admin.standardize_areas', { table, updated });
+    notify(`Standardized ${updated} ${table} area name${updated === 1 ? '' : 's'} (no clinics merged).`);
+    await fetchAll();
+    onPublicRefresh();
+  }
+
+  function startEditClinic(c) {
+    setEditingClinic(c);
+    setEditArea(resolveCanonicalArea(c.area, c.pincode).area || c.area || '');
+    setEditPin(c.pincode || '');
+    setEditBranch(c.branch_label || '');
+  }
+
+  async function saveEditClinic(e) {
+    e.preventDefault();
+    if (!editingClinic) return;
+    const r = resolveCanonicalArea(editArea, editPin);
+    const upd = {
+      area: r.area,
+      area_key: r.canonicalKey,
+      pincode: editPin.trim() || editingClinic.pincode,
+      branch_label: editBranch.trim() || null,
+    };
+    let { error } = await supabase.from('clinics').update(upd).eq('id', editingClinic.id);
+    if (error && (isMissingColumnError(error, 'area_key') || isMissingColumnError(error, 'branch_label'))) {
+      ({ error } = await supabase.from('clinics').update({ area: r.area, pincode: upd.pincode }).eq('id', editingClinic.id));
+    }
+    if (error) {
+      notify(`Could not update clinic: ${error.message}`, 'error');
+      return;
+    }
+    setEditingClinic(null);
+    notify('Clinic area & branch updated.');
+    await fetchAll();
+    onPublicRefresh();
+  }
+
   const revPendingCount = revRequests.filter((r) => r.status === 'pending').length;
 
   useEffect(() => { setPage(1); }, [subTab, revFilter, debouncedSearch]);
@@ -229,9 +309,18 @@ export default function AdminView({
     () => clinics.filter((c) => matchSearch([c.clinic_name, c.area, c.pincode, c.profiles?.full_name])),
     [clinics, debouncedSearch]
   );
+  const expiredListingsCount = useMemo(
+    () => listings.filter((l) => isBatchExpired(l)).length,
+    [listings]
+  );
   const shownListings = useMemo(
-    () => listings.filter((l) => matchSearch([l.title, l.clinics?.clinic_name, l.clinics?.area, l.status])),
-    [listings, debouncedSearch]
+    () =>
+      listings.filter((l) => {
+        if (listingFilter === 'active' && isBatchExpired(l)) return false;
+        if (listingFilter === 'expired' && !isBatchExpired(l)) return false;
+        return matchSearch([l.title, l.clinics?.clinic_name, l.clinics?.area, l.schedule_dates, l.status]);
+      }),
+    [listings, listingFilter, debouncedSearch]
   );
   const shownRev = useMemo(
     () => filteredRev.filter((r) => matchSearch([r.name, r.clinic_name, r.phone, r.area, r.status])),
@@ -507,7 +596,16 @@ export default function AdminView({
       )}
 
       {subTab === 'profiles' && (
-        <div className="table-wrap">
+        <div className="form-stack">
+          {messyProfiles.length > 0 && (
+            <div className="banner banner-warn banner-flex">
+              <span><strong>{messyProfiles.length}</strong> profile{messyProfiles.length === 1 ? '' : 's'} have inconsistent area spelling/case (e.g. “{messyProfiles[0].area}” → “{resolveCanonicalArea(messyProfiles[0].area, messyProfiles[0].pincode).area}”).</span>
+              <button type="button" className="btn-primary btn-sm" disabled={standardizing} onClick={() => standardizeAllAreas('profiles')}>
+                {standardizing ? 'Updating...' : 'Standardize All'}
+              </button>
+            </div>
+          )}
+          <div className="table-wrap">
           <table>
             <thead><tr><th>Name</th><th>Role</th><th>Phone</th><th>Mobile</th><th>Reg No.</th><th>Area</th><th>Profile</th></tr></thead>
             <tbody>
@@ -535,58 +633,117 @@ export default function AdminView({
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
       {subTab === 'profiles' && <PaginationBar page={page} totalItems={shownProfiles.length} pageSize={PAGE_SIZE} onPageChange={setPage} />}
 
       {subTab === 'clinics' && (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Clinic</th><th>Owner</th><th>Area</th><th>Chairs</th><th>Verify</th></tr></thead>
-            <tbody>
-              {shownClinics.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((c) => (
-                <tr key={c.id}>
-                  <td><strong>{c.clinic_name}</strong></td>
-                  <td>{c.profiles?.full_name}<div className="muted small">{c.profiles?.phone}</div></td>
-                  <td>{c.area} ({c.pincode})</td>
-                  <td>{c.num_chairs}</td>
-                  <td>
-                    <button className={c.is_verified ? 'btn-verified' : 'btn-pending'} onClick={() => toggleVerifyClinic(c.id, c.is_verified)}>
-                      {c.is_verified ? 'Verified' : 'Verify'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="form-stack">
+          {messyClinics.length > 0 && (
+            <div className="banner banner-warn banner-flex">
+              <span><strong>{messyClinics.length}</strong> clinic{messyClinics.length === 1 ? '' : 's'} have inconsistent area spelling/case (e.g. “{messyClinics[0].area}” → “{resolveCanonicalArea(messyClinics[0].area, messyClinics[0].pincode).area}”).</span>
+              <button type="button" className="btn-primary btn-sm" disabled={standardizing} onClick={() => standardizeAllAreas('clinics')}>
+                {standardizing ? 'Updating...' : 'Standardize All Areas'}
+              </button>
+            </div>
+          )}
+
+          {editingClinic && (
+            <form onSubmit={saveEditClinic} className="panel-card form-stack" style={{ background: 'var(--bg)' }}>
+              <strong>Edit Area / Branch: {editingClinic.clinic_name}</strong>
+              <div className="form-grid-3">
+                <AreaAutocomplete value={editArea} pincode={editPin} onChange={setEditArea} onPickPincode={setEditPin} placeholder="Canonical Area" required />
+                <input placeholder="Pin Code" value={editPin} onChange={(e) => setEditPin(e.target.value)} required />
+                <input placeholder="Branch / Sector (optional)" value={editBranch} onChange={(e) => setEditBranch(e.target.value)} />
+              </div>
+              <div className="btn-group">
+                <button type="submit" className="btn-primary btn-sm">Save Changes</button>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => setEditingClinic(null)}>Cancel</button>
+              </div>
+            </form>
+          )}
+
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Clinic</th><th>Owner</th><th>Area</th><th>Chairs</th><th>Verify</th></tr></thead>
+              <tbody>
+                {shownClinics.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((c) => {
+                  const canon = resolveCanonicalArea(c.area, c.pincode);
+                  const norm = String(c.clinic_name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                  const sameCount = duplicateClinicNames.get(norm) || 0;
+                  return (
+                    <tr key={c.id}>
+                      <td>
+                        <strong>{c.clinic_name}</strong>
+                        {c.branch_label && <span className="branch-pill" style={{ marginLeft: 6 }}>{c.branch_label}</span>}
+                        <div className="muted small">
+                          ID: #{String(c.id || '').slice(0, 6)}
+                          {sameCount > 1 && <span style={{ marginLeft: 6, color: '#b45309', fontWeight: 600 }}>· {sameCount} separate clinics share name</span>}
+                        </div>
+                      </td>
+                      <td>{c.profiles?.full_name}<div className="muted small">{c.profiles?.phone}</div></td>
+                      <td>
+                        {c.area} ({c.pincode})
+                        {canon.area !== c.area && <div className="muted small">→ {canon.area}</div>}
+                        <div><button type="button" className="btn-link small" onClick={() => startEditClinic(c)}>Edit area/branch</button></div>
+                      </td>
+                      <td>{c.num_chairs}</td>
+                      <td>
+                        <button className={c.is_verified ? 'btn-verified' : 'btn-pending'} onClick={() => toggleVerifyClinic(c.id, c.is_verified)}>
+                          {c.is_verified ? 'Verified' : 'Verify'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       {subTab === 'clinics' && <PaginationBar page={page} totalItems={shownClinics.length} pageSize={PAGE_SIZE} onPageChange={setPage} />}
 
       {subTab === 'listings' && (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Title</th><th>Clinic</th><th>Fee / Payout</th><th>Status</th><th></th></tr></thead>
-            <tbody>
-              {shownListings.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((l) => (
-                <tr key={l.id}>
-                  <td>{l.title}</td>
-                  <td>{l.clinics?.clinic_name} ({l.clinics?.area})</td>
-                  <td>{formatINR(l.student_fee)} / {formatINR(l.clinic_payout)}</td>
-                  <td>
-                    <select value={l.status} onChange={(e) => updateListingStatus(l.id, e.target.value)}>
-                      <option value="open">Open</option>
-                      <option value="filled">Filled</option>
-                      <option value="closed">Closed</option>
-                    </select>
-                  </td>
-                  <td><button className="btn-pending" onClick={() => deleteListing(l.id)}><IconTrash size={14} /></button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="form-stack">
+          <div className="chip-scroll">
+            <button className={`chip ${listingFilter === 'all' ? 'chip-active' : ''}`} onClick={() => setListingFilter('all')}>All ({listings.length})</button>
+            <button className={`chip ${listingFilter === 'active' ? 'chip-active' : ''}`} onClick={() => setListingFilter('active')}>Active ({listings.length - expiredListingsCount})</button>
+            <button className={`chip ${listingFilter === 'expired' ? 'chip-active' : ''}`} onClick={() => setListingFilter('expired')}>Past / Auto-Hidden ({expiredListingsCount})</button>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Title &amp; Schedule</th><th>Clinic</th><th>Fee / Payout</th><th>Status</th><th></th></tr></thead>
+              <tbody>
+                {shownListings.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((l) => {
+                  const expired = isBatchExpired(l);
+                  return (
+                    <tr key={l.id}>
+                      <td>
+                        <strong>{l.title}</strong>
+                        <div className="muted small">
+                          {l.schedule_dates || 'No date set'}
+                          {expired && <span className="status-pill status-cancelled" style={{ marginLeft: 6 }}>Expired · Hidden</span>}
+                        </div>
+                      </td>
+                      <td>{l.clinics?.clinic_name} ({l.clinics?.area})</td>
+                      <td>{formatINR(l.student_fee)} / {formatINR(l.clinic_payout)}</td>
+                      <td>
+                        <select value={l.status} onChange={(e) => updateListingStatus(l.id, e.target.value)}>
+                          <option value="open">Open</option>
+                          <option value="filled">Filled</option>
+                          <option value="closed">Closed</option>
+                        </select>
+                      </td>
+                      <td><button className="btn-pending" onClick={() => deleteListing(l.id)}><IconTrash size={14} /></button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

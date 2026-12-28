@@ -188,3 +188,44 @@ test('Batch date expiry — structured batch_start_date, auto_hide_expired & rol
   assert.equal(computeBatchEndDate('2027-01-09', 2), '2027-01-10');
   assert.equal(formatBatchSchedule('2027-01-09', '2027-01-10', '10 AM – 2 PM'), 'Sat–Sun, 9–10 Jan 2027 · 10 AM – 2 PM');
 });
+
+import {
+  buildDuplicateClinicNames,
+  findAreaSuggestions,
+  formatClinicDisplayLabel,
+  matchesLocationSearch,
+  resolveCanonicalArea,
+} from '../src/utils/locations.js';
+
+test('Canonical area normalization collapses casing, initials, sectors & typos', () => {
+  assert.equal(resolveCanonicalArea('Hsr Layout').area, 'HSR Layout');
+  assert.equal(resolveCanonicalArea('Hsr Layout').canonicalKey, 'hsr_layout');
+  assert.equal(resolveCanonicalArea('HSR Layout').canonicalKey, 'hsr_layout');
+  assert.equal(resolveCanonicalArea('hsr').area, 'HSR Layout');
+  assert.equal(resolveCanonicalArea('H.S.R. Sector 2').area, 'HSR Layout');
+  assert.equal(resolveCanonicalArea('HSR Layuot').area, 'HSR Layout');
+  assert.equal(resolveCanonicalArea('Kormangla').area, 'Koramangala');
+  assert.equal(resolveCanonicalArea('Indranagar').area, 'Indiranagar');
+  assert.equal(resolveCanonicalArea('Belandur').area, 'Bellandur');
+  assert.equal(resolveCanonicalArea('btm 2nd stage').area, 'BTM Layout');
+  assert.equal(resolveCanonicalArea('', '560102').area, 'HSR Layout');
+  assert.equal(resolveCanonicalArea('mysuru road').area, 'Mysuru Road');
+  assert.equal(resolveCanonicalArea('Mysuru  Road').canonicalKey, resolveCanonicalArea('mysuru road').canonicalKey);
+});
+
+test('Location search matches typos & canonical zones', () => {
+  assert.equal(matchesLocationSearch('hsr', { area: 'Hsr Layout', pincode: '560102', name: 'CD dental' }), true);
+  assert.equal(matchesLocationSearch('kormangala', { area: 'Koramangala', pincode: '560034', name: 'Smile Care' }), true);
+  assert.equal(matchesLocationSearch('whitefield', { area: 'HSR Layout', pincode: '560102', name: 'CD dental' }), false);
+  assert.equal(findAreaSuggestions('hsr')[0].name, 'HSR Layout');
+});
+
+test('Same-named clinics remain strictly separate with branch disambiguation', () => {
+  const clinics = [
+    { id: 'c1', clinic_name: 'CD Dental', area: 'HSR Layout', pincode: '560102', address: '#501 Sector 1', branch_label: 'Sector 1' },
+    { id: 'c2', clinic_name: 'CD dental', area: 'Hsr Layout', pincode: '560102', address: '#12 27th Main', branch_label: '' },
+  ];
+  const dups = buildDuplicateClinicNames(clinics);
+  assert.equal(dups.get('cd dental'), 2);
+  assert.notEqual(formatClinicDisplayLabel(clinics[0], dups), formatClinicDisplayLabel(clinics[1], dups));
+});
