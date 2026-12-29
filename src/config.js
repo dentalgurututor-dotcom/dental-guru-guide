@@ -1,6 +1,6 @@
 // Single place to customize branding, pilot pricing, specialties, and helpers.
-export const APP_NAME = 'Dental Guru Guide'; // Change here anytime to rebrand everywhere
-export const APP_SHORT_NAME = 'Dental Guru';
+export const APP_NAME = 'MAIT Medical AI Tech'; // Change here anytime to rebrand everywhere
+export const APP_SHORT_NAME = 'MAIT';
 export const APP_CITY_TAG = 'Bengaluru Pilot';
 export const APP_SUBTITLE = 'Small-Batch Immersion, Jobs, Visiting MDS & Browser Clinic Tools';
 

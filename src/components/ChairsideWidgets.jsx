@@ -303,7 +303,7 @@ export function FollowUpQueue({ user, notify }) {
   return (
     <div className="section-stack">
       <div className="banner banner-info">
-        <strong>Browser-Only Utility (Not a Cloud CRM):</strong> Reminders stay strictly in this device’s browser storage — no patient phone numbers are uploaded to Dental Guru Guide servers. Use first name or file reference only.
+        <strong>Browser-Only Utility (Not a Cloud CRM):</strong> Reminders stay strictly in this device’s browser storage — no patient phone numbers are uploaded to MAIT Medical AI Tech servers. Use first name or file reference only.
       </div>
 
       <div className="kpi-row">

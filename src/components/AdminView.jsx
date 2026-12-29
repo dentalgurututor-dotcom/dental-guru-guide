@@ -554,7 +554,7 @@ export default function AdminView({
                             : 'Digital Survival Pack PDF Kit';
                       const waText =
                         r.request_type === 'survival_pack'
-                          ? `Hi ${r.name}, thanks for requesting the Dental Guru Guide Survival Pack (₹${r.amount}). Once confirmed via UPI, I will mark your order approved so it unlocks instantly inside the app.`
+                          ? `Hi ${r.name}, thanks for requesting the MAIT Medical AI Tech Survival Pack (₹${r.amount}). Once confirmed via UPI, I will mark your order approved so it unlocks instantly inside the app.`
                           : r.request_type === 'lab_quote'
                             ? `Hi ${r.name}, regarding your dental lab rate quote request (${r.details?.monthly_volume || ''}) on ${APP_NAME}:`
                             : `Hi ${r.name}, regarding your Assisted Hiring request for ${r.details?.role_needed || 'your clinic'} on ${APP_NAME}:`;

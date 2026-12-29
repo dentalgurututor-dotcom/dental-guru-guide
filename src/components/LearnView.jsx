@@ -469,7 +469,7 @@ export default function LearnView({
             {showBadgePrint && (
               <div className="printable-area cert-doc" style={{ marginTop: 12 }}>
                 <div className="cert-border">
-                  <span className="doc-kicker">Dental Guru Guide · Assistant Academy</span>
+                  <span className="doc-kicker">MAIT Medical AI Tech · Assistant Academy</span>
                   <h3>Chairside Readiness Completion</h3>
                   <div className="cert-name">{user?.full_name || 'Dental Assistant Trainee'}</div>
                   <p className="cert-body">

@@ -49,7 +49,7 @@ export const RENTAL_NUANCES = [
   },
   {
     title: '0% Pilot Commission (Realistic About Repeat Bypass)',
-    detail: 'Hosts and specialists can deal directly after meeting on booking #1 — Dental Guru Guide charges 0% commission during the pilot. Host contact stays hidden until accepted to prevent spam.',
+    detail: 'Hosts and specialists can deal directly after meeting on booking #1 — MAIT Medical AI Tech charges 0% commission during the pilot. Host contact stays hidden until accepted to prevent spam.',
   },
 ];
 

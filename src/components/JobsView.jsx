@@ -369,7 +369,7 @@ export default function JobsView({
               {pagedMds.map((c) => {
                 const days = detectAvailableDays(c.availability_days);
                 const waUrl = c.phone
-                  ? buildWhatsAppUrl(c.phone, `Hi ${c.full_name}, I found your ${c.specialty || 'MDS'} consultant profile on Dental Guru Guide and would like to check visiting case availability.`)
+                  ? buildWhatsAppUrl(c.phone, `Hi ${c.full_name}, I found your ${c.specialty || 'MDS'} consultant profile on MAIT Medical AI Tech and would like to check visiting case availability.`)
                   : null;
                 return (
                   <article key={c.id} className={`specialist-strip ${c.isDemo ? 'demo-card' : ''}`}>

@@ -227,7 +227,7 @@ export default function MarketView({
           paged.map((m) => {
             const safeImg = safeImageSrc(m.image_url);
             const waUrl = m.seller_phone
-              ? buildWhatsAppUrl(m.seller_phone, `Hi ${m.seller_name}, I saw "${m.title}" on Dental Guru Guide (${m.area}). Is it still available?`)
+              ? buildWhatsAppUrl(m.seller_phone, `Hi ${m.seller_name}, I saw "${m.title}" on MAIT Medical AI Tech (${m.area}). Is it still available?`)
               : null;
             return (
               <article key={m.id} className={`card listing-card ${m.isDemo ? 'demo-card' : ''}`}>
