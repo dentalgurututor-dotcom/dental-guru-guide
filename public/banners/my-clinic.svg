@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 156" fill="none">
+  <rect width="280" height="156" rx="14" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="2"/>
+  <rect x="18" y="18" width="244" height="120" rx="12" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.8"/>
+  <rect x="32" y="30" width="128" height="16" rx="8" fill="#0b4f3c"/>
+  <text x="96" y="41" text-anchor="middle" font-family="system-ui, Arial, sans-serif" font-size="8" font-weight="700" fill="#ffffff">HOST CLINIC PORTAL</text>
+  <rect x="32" y="54" width="216" height="21" rx="6" fill="#f0fdf4"/>
+  <text x="42" y="67.5" font-family="system-ui, Arial, sans-serif" font-size="8.2" font-weight="700" fill="#065f46">1. Applicant Inbox (Jobs · Cohorts · Chairs)</text>
+  <rect x="32" y="80" width="216" height="21" rx="6" fill="#eff6ff"/>
+  <text x="42" y="93.5" font-family="system-ui, Arial, sans-serif" font-size="8.2" font-weight="700" fill="#1e40af">2. Publish Batch / Job / Off-Peak Chair</text>
+  <rect x="32" y="106" width="216" height="21" rx="6" fill="#fef3c7"/>
+  <text x="42" y="119.5" font-family="system-ui, Arial, sans-serif" font-size="8.2" font-weight="700" fill="#92400e">3. Host Payouts &amp; Printable MoU Slips</text>
+</svg>
