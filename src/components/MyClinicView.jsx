@@ -9,7 +9,6 @@ import {
   buildWhatsAppUrl,
   downloadCsv,
   formatINR,
-  getBannerSrc,
   normalizePhone,
 } from '../config';
 import { useDebounce } from '../utils/useDebounce';
@@ -427,7 +426,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     <div className="section-stack tone-scope-emerald">
       <SectionBanner
         accent="emerald"
-        illustration={getBannerSrc('my-clinic')}
+        bannerKey="my-clinic"
         illustrationAlt="Host clinic applicant inbox, publish form and payouts"
         kicker="Host Clinic Portal"
         title={myClinic ? myClinic.clinic_name : 'Set Up Your Host Clinic'}

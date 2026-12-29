@@ -8,7 +8,6 @@ import {
   SURVIVAL_PACK_CONFIG,
   buildWhatsAppUrl,
   formatINR,
-  getBannerSrc,
   hasValidOrganizerWhatsApp,
   isMissingTableError,
   normalizePhone,
@@ -530,7 +529,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
       <div className="no-print">
         <SectionBanner
           accent="amber"
-          illustration={getBannerSrc('tools')}
+          bannerKey="tools"
           illustrationAlt="Clinic operating cost breakdown, LA max dose syringe and BMW safety bins"
           kicker="Operatory Economics & Safety"
           title="Clinic Operations Suite"

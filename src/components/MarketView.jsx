@@ -11,7 +11,6 @@ import {
   MARKET_CATEGORIES,
   buildWhatsAppUrl,
   formatINR,
-  getBannerSrc,
   normalizePhone,
   safeImageSrc,
 } from '../config';
@@ -149,7 +148,7 @@ export default function MarketView({
     <div className="section-stack">
       <SectionBanner
         accent="slate"
-        illustration={getBannerSrc('market')}
+        bannerKey="market"
         illustrationAlt="Used dental chair, autoclave and RVG sensor equipment exchange"
         kicker="Equipment Exchange"
         title="Used Equipment & Clinic Space Board"

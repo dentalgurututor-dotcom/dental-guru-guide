@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getBannerFallbackSrc, getBannerSrc } from '../config';
 import { LOWER_ROW, UPPER_ROW } from '../data/fdiTeethData';
 
 export function SkeletonCardGrid({ count = 6 }) {
@@ -139,11 +140,49 @@ function DentalHeaderMotif({ variant = 'tooth' }) {
   );
 }
 
-export function SectionBanner({ kicker, title, subtitle, accent = 'emerald', motif = 'tooth', illustration = '', illustrationAlt = '', actions }) {
-  const isPhoto = illustration.includes('/photos/');
+export function BannerMedia({ bannerKey = '', src = '', fallbackSrc = '', alt = '', className = '', eager = false, width = 560, height = 315 }) {
+  const resolvedPrimary = src || (bannerKey ? getBannerSrc(bannerKey) : '');
+  const resolvedFallback = fallbackSrc || (bannerKey ? getBannerFallbackSrc(bannerKey) : '');
+  const [imgSrc, setImgSrc] = useState(resolvedPrimary);
+  const [usedFallback, setUsedFallback] = useState(false);
+
+  useEffect(() => {
+    setImgSrc(resolvedPrimary);
+    setUsedFallback(false);
+  }, [resolvedPrimary]);
+
+  const isSvg = !imgSrc || /\.svg(\?|$)/i.test(imgSrc);
+
+  function handleError() {
+    if (!usedFallback && resolvedFallback && imgSrc !== resolvedFallback) {
+      setUsedFallback(true);
+      setImgSrc(resolvedFallback);
+    }
+  }
+
   return (
-    <section className={`section-banner tone-${accent} ${illustration ? 'has-illustration' : ''}`}>
-      {!illustration && <DentalHeaderMotif variant={motif} />}
+    <img
+      src={imgSrc}
+      alt={alt}
+      onError={handleError}
+      className={`${className} ${isSvg ? 'media-svg' : 'media-photo'}`.trim()}
+      loading={eager ? 'eager' : 'lazy'}
+      decoding="async"
+      width={width}
+      height={height}
+    />
+  );
+}
+
+export function SectionBanner({ kicker, title, subtitle, accent = 'emerald', motif = 'tooth', bannerKey = '', illustration = '', illustrationAlt = '', actions }) {
+  const hasMedia = Boolean(bannerKey || illustration);
+  const primarySrc = illustration || (bannerKey ? getBannerSrc(bannerKey) : '');
+  const fallbackSrc = bannerKey ? getBannerFallbackSrc(bannerKey) : '';
+  const isLikelyPhoto = Boolean(primarySrc && !/\.svg(\?|$)/i.test(primarySrc));
+
+  return (
+    <section className={`section-banner tone-${accent} ${hasMedia ? 'has-illustration' : ''}`}>
+      {!hasMedia && <DentalHeaderMotif variant={motif} />}
       <div className="section-banner-left">
         <div className="section-banner-copy">
           {kicker && <span className="section-kicker">{kicker}</span>}
@@ -152,16 +191,16 @@ export function SectionBanner({ kicker, title, subtitle, accent = 'emerald', mot
         </div>
         {actions && <div className="section-banner-actions">{actions}</div>}
       </div>
-      {illustration && (
-        <div className={`banner-illus-frame ${isPhoto ? 'photo-mode' : ''}`}>
-          <img
-            src={illustration}
+      {hasMedia && (
+        <div className={`banner-illus-frame ${isLikelyPhoto ? 'photo-mode' : 'svg-mode'}`}>
+          <BannerMedia
+            bannerKey={bannerKey}
+            src={primarySrc}
+            fallbackSrc={fallbackSrc}
             alt={illustrationAlt || title}
-            className={`banner-illustration ${isPhoto ? 'photo-cover' : ''}`}
-            loading="lazy"
-            decoding="async"
-            width="280"
-            height="156"
+            className="banner-illustration"
+            width={560}
+            height={280}
           />
         </div>
       )}

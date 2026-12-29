@@ -5,7 +5,6 @@ import {
   EQUIPMENT_OPTIONS,
   PACKAGE_PRESETS,
   formatINR,
-  getBannerSrc,
 } from '../config';
 import { EXAMPLE_COHORTS, LOGBOOK_CASES } from '../data/contentData';
 import { useDebounce } from '../utils/useDebounce';
@@ -124,7 +123,7 @@ export default function CohortsView({
     <div className="section-stack tone-scope-emerald">
       <SectionBanner
         accent="emerald"
-        illustration={getBannerSrc('cohorts')}
+        bannerKey="cohorts"
         illustrationAlt="Small-batch clinical observation monitor, logbook and 4 observer seats"
         kicker="Batch Pass Schedule"
         title="Small-Batch Clinical Immersion Cohorts"

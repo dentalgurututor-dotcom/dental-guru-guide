@@ -8,7 +8,6 @@ import {
   ORGANIZER_WHATSAPP,
   buildWhatsAppUrl,
   formatINR,
-  getBannerSrc,
   hasValidOrganizerWhatsApp,
   normalizePhone,
 } from '../config';
@@ -185,7 +184,7 @@ export default function JobsView({
     <div className="section-stack tone-scope-blue">
       <SectionBanner
         accent="blue"
-        illustration={getBannerSrc('jobs')}
+        bannerKey="jobs"
         illustrationAlt="Dental job openings and visiting MDS availability calendar strip"
         kicker="Hiring & On-Call Desk"
         title="Dental Jobs & Visiting MDS Consultants"

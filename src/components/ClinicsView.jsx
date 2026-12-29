@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { EQUIPMENT_OPTIONS, getBannerSrc, safeHttpUrl } from '../config';
+import { EQUIPMENT_OPTIONS, safeHttpUrl } from '../config';
 import { EXAMPLE_CLINICS } from '../data/contentData';
 import { useDebounce } from '../utils/useDebounce';
 import { buildDuplicateClinicNames, getClinicBranchHint, matchesLocationSearch, resolveCanonicalArea } from '../utils/locations';
@@ -86,7 +86,7 @@ export default function ClinicsView({ user, clinics, listings, loading, rentalRe
         <>
       <SectionBanner
         accent="sage"
-        illustration={getBannerSrc('clinics')}
+        bannerKey="clinics"
         illustrationAlt="Opt-in Bengaluru clinic directory map with verified chair badge"
         kicker="Opt-In Practice Atlas"
         title="Verified Opt-In Clinic Directory"

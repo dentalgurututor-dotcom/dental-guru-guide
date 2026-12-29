@@ -1,31 +1,33 @@
-REAL PHOTO DROP-IN FOLDER (Optional — Free, No-Watermark Stock or Your Own Phone Photos)
-========================================================================================
-To swap the built-in SVG explainer banners for real dental photos:
+REAL, FREE, NO-WATERMARK PHOTOS — DROP-IN GUIDE (Dental Guru Guide v3.9)
+==========================================================================
+The site already uses the wide mockup layout on Home and every inner banner,
+and automatically falls back to the built-in SVG banner if a photo file is missing.
 
-1. Download free commercial-use, watermark-free photos from:
-   - Unsplash (unsplash.com)
-   - Pexels (pexels.com)
-   - Pixabay (pixabay.com)
-   OR snap daylight smartphone photos of an empty operatory chair, sterilized tray & desk.
-   TIP: Keep photos free of patient faces, live procedures, and before/after shots.
-   Resize/compress to ~16:10 (e.g. 640x400 px, WebP or JPG under 120 KB).
+Choose EITHER Option A (faster — paste direct URLs) OR Option B (fastest loading — local files):
 
-2. Save them right inside this folder (public/banners/photos/) with these exact names:
-   - hero-hub.jpg       (modern clean empty dental clinic interior / chair)
-   - cohorts.jpg        (clean dental operatory monitor / typodont study model / loupes)
-   - jobs.jpg           (bright dental clinic consultation desk / teamwork stethoscope)
-   - clinics.jpg        (clean dental clinic waiting room / reception / multi-chair room)
-   - chair-rental.jpg   (empty sterilized dental chair ready for next procedure)
-   - tools.jpg          (clean dental handpieces / instrument tray / calculator desk)
-   - learn.jpg          (dental jaw model / typodont / textbook & tablet study desk)
-   - market.jpg         (clean dental autoclave / RVG / chair equipment close-up)
-   - my-clinic.jpg      (clinic owner desk / neat operatory setup)
+OPTION A — Direct HTTPS URLs (no folder copy needed):
+  1. Open Unsplash (unsplash.com), Pexels (pexels.com), or Pixabay (pixabay.com).
+  2. Find a landscape photo with NO watermark and NO patient close-up/before-after.
+  3. Right-click the photo -> Copy image address (must start with https://).
+  4. Paste it into BANNER_MEDIA_URLS in src/config.js, save, and push.
 
-   (If you use .webp files instead of .jpg, set BANNER_PHOTO_EXT = 'webp' in src/config.js.)
+OPTION B — Local WebP / JPG Files (recommended for offline PWA & speed):
+  Save compressed landscape photos (~800x450 px, under 120 KB each) right here:
+  - hero-hub.jpg       -> Search: "modern dental clinic interior chairs wide"
+  - cohorts.jpg        -> Search: "dentist team consultation clinic monitor"
+  - jobs.jpg           -> Search: "dentists collaborating modern clinic office"
+  - clinics.jpg        -> Search: "dental clinic waiting room reception interior"
+  - chair-rental.jpg   -> Search: "empty modern dental chair operatory daylight"
+  - tools.jpg          -> Search: "sterilized dental instruments tray stainless"
+  - learn.jpg          -> Search: "dental teeth jaw model study desk"
+  - market.jpg         -> Search: "dental clinic equipment x ray autoclave"
+  - my-clinic.jpg      -> Search: "dental office desk tablet clean interior"
 
-3. In src/config.js, change:
-   export const USE_REAL_BANNER_PHOTOS = false;
-   --> to:
-   export const USE_REAL_BANNER_PHOTOS = true;
+  Then in src/config.js, change:
+    export const USE_REAL_BANNER_PHOTOS = false;
+  to:
+    export const USE_REAL_BANNER_PHOTOS = true;
+  (Change BANNER_PHOTO_EXT to 'webp' if you saved .webp files.)
 
-4. Run npm run build and push to GitHub.
+TIP: You can also upload any downloaded real photos directly in chat and I will
+optimize them to WebP, place them here, and flip USE_REAL_BANNER_PHOTOS = true for you.

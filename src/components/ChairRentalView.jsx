@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../supabaseClient';
-import { APP_NAME, ORGANIZER_WHATSAPP, RENTAL_TYPES, ROLE_LABELS, buildWhatsAppUrl, getBannerSrc, hasValidOrganizerWhatsApp } from '../config';
+import { APP_NAME, ORGANIZER_WHATSAPP, RENTAL_TYPES, ROLE_LABELS, buildWhatsAppUrl, hasValidOrganizerWhatsApp } from '../config';
 import {
   DEFAULT_RENTAL_TERMS,
   EXAMPLE_CHAIR_RENTALS,
@@ -174,7 +174,7 @@ export default function ChairRentalView({
     <div className="section-stack">
       <SectionBanner
         accent="sky"
-        illustration={getBannerSrc('chair-rental')}
+        bannerKey="chair-rental"
         illustrationAlt="Empty dental chair available during off-peak hours with clock and MoU agreement"
         kicker="Pilot · 0% Commission · Direct Slot Rent"
         title="Off-Peak Dental Chair Rental"

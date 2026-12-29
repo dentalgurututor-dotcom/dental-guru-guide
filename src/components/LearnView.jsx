@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { checkRateLimit } from '../utils/appUtils';
 import { EmptyState, FdiToothChart, HowItWorksStrip, PaginationBar, ProgressRing, SectionBanner, SkeletonRows } from './UiPrimitives';
 import { supabase } from '../supabaseClient';
-import { MENTOR_CATEGORIES, ROLE_LABELS, getBannerSrc, todayIsoDate } from '../config';
+import { MENTOR_CATEGORIES, ROLE_LABELS, todayIsoDate } from '../config';
 import {
   ASSISTANT_MODULES,
   CLINICAL_QUIZ_BANK,
@@ -340,7 +340,7 @@ export default function LearnView({
     <div className="section-stack">
       <SectionBanner
         accent="indigo"
-        illustration={getBannerSrc('learn')}
+        bannerKey="learn"
         illustrationAlt="Interactive FDI tooth arch, multi-language cues and 30-question quiz"
         kicker="Dental Study Studio"
         title="Assistant Academy, Clinical Drill & Mentor Q&A"

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { APP_CITY_TAG, APP_NAME, ROLE_LABELS, formatINR, getBannerSrc } from '../config';
+import { APP_CITY_TAG, APP_NAME, ROLE_LABELS, formatINR } from '../config';
+import { BannerMedia } from './UiPrimitives';
 import { CLINICAL_QUIZ_BANK } from '../data/contentData';
 import {
   IconArrowRight,
@@ -56,8 +57,8 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
 
   return (
     <div className="home-stack">
-      <section className="hero-banner">
-        <div className="hero-copy">
+      <section className="hero-banner hero-banner-wide">
+        <div className="hero-copy hero-copy-top">
           <div className="hero-eyebrow">
             <IconSparkles size={14} />
             <span>{APP_CITY_TAG} · Independent &amp; Browser-First</span>
@@ -86,8 +87,47 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
           </div>
         </div>
 
-        <div className="hero-preview-card">
-          <img src={getBannerSrc('hero-hub')} alt="Dental Guru Guide workspace overview" className="hero-illus-img" width="360" height="190" decoding="async" />
+        <div className="hero-media-frame">
+          <BannerMedia
+            bannerKey="hero-hub"
+            alt="Dental clinic operatory and workspace overview"
+            className="hero-media-img"
+            eager
+            width={680}
+            height={380}
+          />
+        </div>
+      </section>
+
+      <section className="hero-below-row">
+        <div className="panel-card hero-stats-panel">
+          <div className="preview-head">
+            <span className="preview-dot-label">
+              <span className="live-dot" /> Live Bengaluru Snapshot
+            </span>
+            <span className="preview-badge">Pilot Hub</span>
+          </div>
+          <div className="preview-stat-grid hero-stat-grid-4">
+            <button className="preview-stat" onClick={() => onNavigate('cohorts')}>
+              <strong className="tabular">{stats.cohorts}</strong>
+              <span>Live Cohorts</span>
+            </button>
+            <button className="preview-stat" onClick={() => onNavigate('jobs')}>
+              <strong className="tabular">{stats.jobs}</strong>
+              <span>Open Jobs</span>
+            </button>
+            <button className="preview-stat" onClick={() => onNavigate('clinics')}>
+              <strong className="tabular">{stats.clinics}</strong>
+              <span>Opt-In Clinics</span>
+            </button>
+            <button className="preview-stat" onClick={() => onNavigate('learn', 'mentor')}>
+              <strong className="tabular">{stats.questions}</strong>
+              <span>Mentor Q&amp;As</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="panel-card hero-widget-panel">
           <div className="widget-tabs" role="tablist">
             <button className={widgetTab === 'pulse' ? 'active' : ''} onClick={() => setWidgetTab('pulse')}>
               <span className="live-dot" /> Live Pulse
@@ -102,34 +142,21 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
 
           {widgetTab === 'pulse' && (
             <div className="widget-body">
-              <div className="preview-stat-grid">
-                <button className="preview-stat" onClick={() => onNavigate('cohorts')}>
-                  <strong className="tabular">{stats.cohorts}</strong>
-                  <span>Live Cohorts</span>
-                </button>
-                <button className="preview-stat" onClick={() => onNavigate('jobs')}>
-                  <strong className="tabular">{stats.jobs}</strong>
-                  <span>Open Jobs</span>
-                </button>
-                <button className="preview-stat" onClick={() => onNavigate('clinics')}>
-                  <strong className="tabular">{stats.clinics}</strong>
-                  <span>Opt-In Clinics</span>
-                </button>
-                <button className="preview-stat" onClick={() => onNavigate('learn', 'mentor')}>
-                  <strong className="tabular">{stats.questions}</strong>
-                  <span>Mentor Q&amp;As</span>
-                </button>
-              </div>
               <div className="preview-spotlight">
                 <div className="preview-spotlight-top">
                   <span className="badge badge-teal">Pilot Pricing</span>
                   <span className="preview-price">From {formatINR(1499)}</span>
                 </div>
                 <strong>2-Day Weekend Intensive · Max 4 Observers</strong>
-                <p>Rotary endo, Zirconia crown prep, scanner workflow, printable logbook &amp; certificate.</p>
-                <button className="preview-link-btn" onClick={() => onNavigate('cohorts')}>
-                  View cohorts &amp; logbook <IconArrowRight size={14} />
-                </button>
+                <p>Rotary endo, Zirconia crown prep, scanner workflow, printable logbook &amp; co-signed certificate.</p>
+                <div className="widget-dual-links">
+                  <button className="preview-link-btn" onClick={() => onNavigate('cohorts')}>
+                    View cohorts &amp; logbook <IconArrowRight size={14} />
+                  </button>
+                  <button className="preview-link-btn sky" onClick={() => onNavigate('clinics', 'rental')}>
+                    Off-peak chair rental <IconArrowRight size={14} />
+                  </button>
+                </div>
               </div>
             </div>
           )}
