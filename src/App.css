@@ -2450,3 +2450,217 @@ kbd { font-family: inherit; font-size: 0.72rem; font-weight: 700; padding: 1px 6
 .hero-banner.hero-banner-wide .hero-cta-row {
   margin-bottom: 16px;
 }
+
+
+/* V3.12 Compact Seamlessly Blended Banner Photos */
+.section-banner.tone-emerald { --banner-fade-tint: #073b2d; --banner-glaze: rgba(7, 59, 45, 0.14); }
+.section-banner.tone-blue    { --banner-fade-tint: #0f294a; --banner-glaze: rgba(15, 41, 74, 0.16); }
+.section-banner.tone-sage    { --banner-fade-tint: #134e4a; --banner-glaze: rgba(19, 78, 74, 0.14); }
+.section-banner.tone-amber   { --banner-fade-tint: #0b4f3c; --banner-glaze: rgba(15, 76, 62, 0.16); }
+.section-banner.tone-indigo  { --banner-fade-tint: #1e1b4b; --banner-glaze: rgba(49, 46, 129, 0.18); }
+.section-banner.tone-slate   { --banner-fade-tint: #0f172a; --banner-glaze: rgba(15, 23, 42, 0.18); }
+.section-banner.tone-sky     { --banner-fade-tint: #0c4a6e; --banner-glaze: rgba(12, 74, 110, 0.15); }
+
+/* --- Inner Page Banners (Learn, Cohorts, Tools, Chair Rental, etc.) --- */
+.section-banner.has-photo {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 18px 20px;
+  min-height: 124px;
+  gap: 0;
+}
+
+.section-banner.has-photo .section-banner-left {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 100%;
+  gap: 12px;
+}
+
+.section-banner.has-photo .banner-photo-frame {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  width: 72%;
+  max-width: none;
+  min-height: 0;
+  height: 100%;
+  aspect-ratio: auto;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.28) 32%, rgba(0, 0, 0, 0.88) 72%, #000 100%);
+          mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.28) 32%, rgba(0, 0, 0, 0.88) 72%, #000 100%);
+}
+
+.section-banner.has-photo .banner-photo-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, var(--banner-fade-tint, #0f172a) 0%, transparent 48%),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.08) 0%, transparent 25%, rgba(0, 0, 0, 0.14) 100%),
+    var(--banner-glaze, rgba(15, 23, 42, 0.14));
+  pointer-events: none;
+}
+
+.section-banner.has-photo .banner-photo-frame .banner-illustration.media-photo {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: center;
+  border-radius: 0;
+  opacity: 0.22;
+  filter: brightness(0.92) saturate(0.92);
+  display: block;
+}
+
+/* Tailored focal points for bright/vertical existing photos */
+.section-banner.tone-indigo.has-photo .banner-photo-frame .banner-illustration.media-photo {
+  object-position: center 52%;
+  filter: brightness(0.86) saturate(0.90) contrast(1.04);
+}
+.section-banner.tone-amber.has-photo .banner-photo-frame .banner-illustration.media-photo {
+  object-position: center 62%;
+  filter: brightness(0.88) saturate(0.92) contrast(1.03);
+}
+.section-banner.tone-emerald.has-photo .banner-photo-frame .banner-illustration.media-photo {
+  object-position: center 48%;
+}
+.section-banner.tone-sky.has-photo .banner-photo-frame .banner-illustration.media-photo {
+  object-position: center 54%;
+}
+
+/* --- Home Hero Banner (Compact + Top-Left Text + Seamless Blended Right Image) --- */
+.hero-banner.hero-banner-wide {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 22px 20px;
+  min-height: 220px;
+  gap: 0;
+}
+
+.hero-banner.hero-banner-wide .hero-copy.hero-copy-top {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  align-self: flex-start;
+}
+
+.hero-banner.hero-banner-wide .hero-media-frame {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  width: 74%;
+  max-width: none;
+  min-height: 0;
+  height: 100%;
+  aspect-ratio: auto;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.25) 30%, rgba(0, 0, 0, 0.85) 68%, #000 100%);
+          mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.25) 30%, rgba(0, 0, 0, 0.85) 68%, #000 100%);
+}
+
+.hero-banner.hero-banner-wide .hero-media-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, #07382b 0%, rgba(7, 56, 43, 0.45) 30%, transparent 62%),
+    linear-gradient(to bottom, rgba(7, 56, 43, 0.08) 0%, transparent 30%, rgba(7, 56, 43, 0.22) 100%),
+    rgba(11, 79, 60, 0.14);
+  pointer-events: none;
+}
+
+.hero-banner.hero-banner-wide .hero-media-frame .hero-media-img.media-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 55%;
+  opacity: 0.22;
+  filter: brightness(0.92) saturate(0.94);
+  display: block;
+}
+
+/* Tablet & Desktop: Smaller, crisp, visible photo seamlessly melting into the right edge */
+@media (min-width: 760px) {
+  .section-banner.has-photo {
+    padding: 20px 26px;
+    min-height: 158px;
+    grid-template-columns: none;
+    justify-content: flex-start;
+  }
+  .section-banner.has-photo .section-banner-left {
+    max-width: 64%;
+  }
+  .section-banner.has-photo .banner-photo-frame {
+    width: clamp(220px, 32%, 360px);
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.22) 16%, rgba(0, 0, 0, 0.82) 44%, #000 100%);
+            mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.22) 16%, rgba(0, 0, 0, 0.82) 44%, #000 100%);
+  }
+  .section-banner.has-photo .banner-photo-frame .banner-illustration.media-photo {
+    opacity: 0.86;
+  }
+  .section-banner.tone-indigo.has-photo .banner-photo-frame .banner-illustration.media-photo {
+    opacity: 0.78;
+  }
+  .section-banner.tone-amber.has-photo .banner-photo-frame .banner-illustration.media-photo {
+    opacity: 0.80;
+  }
+}
+
+@media (min-width: 900px) {
+  .hero-banner.hero-banner-wide {
+    padding: 24px 30px;
+    min-height: 246px;
+    grid-template-columns: none;
+  }
+  .hero-banner.hero-banner-wide .hero-copy.hero-copy-top {
+    max-width: 58%;
+  }
+  .hero-banner.hero-banner-wide .hero-title {
+    font-size: 2.05rem;
+    margin-bottom: 10px;
+  }
+  .hero-banner.hero-banner-wide .hero-lead {
+    margin-bottom: 14px;
+    font-size: 0.92rem;
+  }
+  .hero-banner.hero-banner-wide .hero-cta-row {
+    margin-bottom: 12px;
+  }
+  .hero-banner.hero-banner-wide .hero-media-frame {
+    width: clamp(300px, 43%, 470px);
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.22) 18%, rgba(0, 0, 0, 0.85) 48%, #000 100%);
+            mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.22) 18%, rgba(0, 0, 0, 0.85) 48%, #000 100%);
+  }
+  .hero-banner.hero-banner-wide .hero-media-frame .hero-media-img.media-photo {
+    opacity: 0.88;
+  }
+}
