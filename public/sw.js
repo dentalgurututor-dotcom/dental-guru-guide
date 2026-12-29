@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dental-guru-guide-v3-13';
+const CACHE_NAME = 'mait-v3-14';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', (event) => {

@@ -928,7 +928,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
 
       <header className="topbar no-print">
         <button className="brand-btn" onClick={() => navigate('home')}>
-          <picture><source srcSet="/icon-192.webp" type="image/webp" /><img src="/icon-192.png" alt={APP_NAME} className="brand-icon" width="36" height="36" /></picture>
+          <img src="/icon-192.png" alt={APP_NAME} className="brand-icon" width="36" height="36" />
           <div className="brand-text">
             <div className="brand-row">
               <span className="brand-name">{APP_SHORT_NAME}</span>
