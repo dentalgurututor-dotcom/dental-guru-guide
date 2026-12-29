@@ -5,6 +5,7 @@ import {
   EQUIPMENT_OPTIONS,
   PACKAGE_PRESETS,
   formatINR,
+  getBannerSrc,
 } from '../config';
 import { EXAMPLE_COHORTS, LOGBOOK_CASES } from '../data/contentData';
 import { useDebounce } from '../utils/useDebounce';
@@ -24,7 +25,7 @@ import {
   IconUsers,
   IconX,
 } from './Icons';
-import { PaginationBar, ProgressRing, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
+import { HowItWorksStrip, PaginationBar, ProgressRing, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
 
 const OBSERVER_GOALS = [
   'Single-sitting rotary RCT workflow',
@@ -123,7 +124,8 @@ export default function CohortsView({
     <div className="section-stack tone-scope-emerald">
       <SectionBanner
         accent="emerald"
-        motif="tooth"
+        illustration={getBannerSrc('cohorts')}
+        illustrationAlt="Small-batch clinical observation monitor, logbook and 4 observer seats"
         kicker="Batch Pass Schedule"
         title="Small-Batch Clinical Immersion Cohorts"
         subtitle="3–4 observer rotations in opt-in multi-chair practices — rotary endo, Zirconia, scanners & implants."
@@ -140,6 +142,14 @@ export default function CohortsView({
             </button>
           </>
         }
+      />
+
+      <HowItWorksStrip
+        steps={[
+          'Pick a 2-day or 7-day batch matching the cases you want to watch.',
+          'Submit a seat request — seat locks only after UPI payment approval.',
+          'Shadow real clinic workflows & print your Logbook + Observership Certificate.',
+        ]}
       />
 
       <div className="filter-panel">

@@ -105,7 +105,8 @@ export function formatBatchSchedule(startIso, endIso = '', timings = '') {
 
 export function isCohortListing(item) {
   if (!item || !item.listing_type) return false;
-  return !String(item.listing_type).startsWith('job_');
+  const t = String(item.listing_type);
+  return !t.startsWith('job_') && t !== 'chair_rental';
 }
 
 function makeValidIso(y, moIdx, day) {

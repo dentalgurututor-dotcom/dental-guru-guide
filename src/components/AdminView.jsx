@@ -719,10 +719,11 @@ export default function AdminView({
               <tbody>
                 {shownListings.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((l) => {
                   const expired = isBatchExpired(l);
+                  const isRental = l.listing_type === 'chair_rental';
                   return (
                     <tr key={l.id}>
                       <td>
-                        <strong>{l.title}</strong>
+                        <strong>{l.title}</strong>{isRental && <span className="badge badge-sky" style={{ marginLeft: 6 }}>Chair Rental</span>}
                         <div className="muted small">
                           {l.schedule_dates || 'No date set'}
                           {expired && <span className="status-pill status-cancelled" style={{ marginLeft: 6 }}>Expired · Hidden</span>}

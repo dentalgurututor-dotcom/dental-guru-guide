@@ -9,6 +9,7 @@ import {
   buildWhatsAppUrl,
   downloadCsv,
   formatINR,
+  getBannerSrc,
   normalizePhone,
 } from '../config';
 import { useDebounce } from '../utils/useDebounce';
@@ -20,7 +21,9 @@ import {
   IconInbox,
   IconLock,
   IconMessageCircle,
+  IconFileText,
   IconPlus,
+  IconPrinter,
   IconRefresh,
   IconSearch,
   IconX,
@@ -28,10 +31,11 @@ import {
 import { EmptyState, PaginationBar, SectionBanner, SkeletonRows } from './UiPrimitives';
 import AreaAutocomplete from './AreaAutocomplete';
 import { resolveCanonicalArea } from '../utils/locations';
+import { DEFAULT_RENTAL_TERMS, RENTAL_INCLUSIONS, formatRentalRate } from '../data/chairRentalData';
 
 const CONFIRMED_STATUSES = ['approved', 'paid', 'completed'];
 
-export default function MyClinicView({ user, myClinic, seatCounts = {}, monetizationReady, onClinicSaved, onListingCreated, notify }) {
+export default function MyClinicView({ user, myClinic, seatCounts = {}, monetizationReady, rentalReady, onClinicSaved, onListingCreated, notify }) {
   const [clinicTab, setClinicTab] = useState('inbox'); // 'inbox' | 'publish' | 'profile'
 
   // Clinic profile create fields
@@ -65,6 +69,12 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
   const [newCaseTags, setNewCaseTags] = useState(['Rotary Endo', 'Zirconia / E-max']);
   const [wantAssisted, setWantAssisted] = useState(false);
   const [assistedPlan, setAssistedPlan] = useState('hire_3500');
+  const [rentalRate, setRentalRate] = useState(800);
+  const [rentalUnit, setRentalUnit] = useState('hour');
+  const [rentalBuffer, setRentalBuffer] = useState(30);
+  const [rentalIncluded, setRentalIncluded] = useState(['Chair + Suction', 'Class B Autoclave', 'Trained Assistant']);
+  const [rentalTerms, setRentalTerms] = useState(DEFAULT_RENTAL_TERMS);
+  const [mouBooking, setMouBooking] = useState(null);
 
   // Listings & Applicant Inbox state (single batched query — no N+1)
   const [myListings, setMyListings] = useState([]);
@@ -127,10 +137,11 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
       applicants.map((a) => {
         const listing = listingMap[a.listing_id];
         const isJob = Boolean(listing?.listing_type?.startsWith('job_'));
+        const isRental = listing?.listing_type === 'chair_rental';
         const isConfirmed = CONFIRMED_STATUSES.includes(a.status);
-        // Free jobs expose contact immediately; paid cohorts unlock student phone ONLY after Admin approves UPI payment!
+        // Jobs open immediately; Chair Rentals unlock once Host approves; Paid Cohorts unlock once Admin approves UPI!
         const contactUnlocked = isJob || isConfirmed;
-        return { ...a, listing, isJob, isConfirmed, contactUnlocked };
+        return { ...a, listing, isJob, isRental, isConfirmed, contactUnlocked };
       }),
     [applicants, listingMap]
   );
@@ -140,8 +151,10 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     return {
       total: active.length,
       jobCount: active.filter((a) => a.isJob).length,
-      confirmedCohorts: active.filter((a) => !a.isJob && a.isConfirmed).length,
+      rentalCount: active.filter((a) => a.isRental).length,
+      confirmedCohorts: active.filter((a) => !a.isJob && !a.isRental && a.isConfirmed).length,
       pendingJobs: active.filter((a) => a.isJob && a.status === 'pending').length,
+      pendingRentals: active.filter((a) => a.isRental && a.status === 'pending').length,
       pendingTotal: active.filter((a) => a.status === 'pending').length,
     };
   }, [enrichedApplicants]);
@@ -151,7 +164,8 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     return enrichedApplicants.filter((a) => {
       if (listingFilter !== 'all' && a.listing_id !== listingFilter) return false;
       if (inboxFilter === 'jobs' && !a.isJob) return false;
-      if (inboxFilter === 'cohorts' && a.isJob) return false;
+      if (inboxFilter === 'cohorts' && (a.isJob || a.isRental)) return false;
+      if (inboxFilter === 'rentals' && !a.isRental) return false;
       if (inboxFilter === 'pending' && a.status !== 'pending') return false;
       if (inboxFilter === 'confirmed' && !a.isConfirmed) return false;
       if (q) {
@@ -173,9 +187,9 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     [filteredApplicants, page]
   );
 
-  async function updateApplicantStatus(appId, nextStatus, isJob) {
-    // Safety guard: clinic owners cannot mark unpaid cohort seat as approved/paid themselves
-    if (!isJob && !['completed', 'cancelled'].includes(nextStatus)) {
+  async function updateApplicantStatus(appId, nextStatus, isJob, isRental = false) {
+    // Safety guard: clinic owners cannot self-approve unpaid cohort seats, but CAN accept/decline their own 0% chair rentals!
+    if (!isJob && !isRental && !['completed', 'cancelled'].includes(nextStatus)) {
       notify('Paid cohort seats are approved by Admin after UPI confirmation.', 'error');
       return;
     }
@@ -199,7 +213,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
       ['Listing', 'Type', 'Candidate', 'Role', 'RegNo', 'Specialty', 'Area', 'Phone', 'Status', 'Note'],
       filteredApplicants.map((a) => [
         a.listing?.title || '',
-        a.isJob ? 'Job' : 'Cohort',
+        a.isJob ? 'Job' : a.isRental ? 'Chair Rental' : 'Cohort',
         a.profiles?.full_name || '',
         ROLE_LABELS[a.profiles?.role] || a.profiles?.role || '',
         a.profiles?.reg_number || '',
@@ -252,11 +266,20 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
   async function handlePublishListing(e) {
     e.preventDefault();
     const preset = PACKAGE_PRESETS[newType];
+    const isRentalPost = Boolean(preset.isRental);
+    if (isRentalPost && !rentalReady) {
+      notify('Run supabase_migration_v9_chair_rental.sql in Supabase SQL Editor first to publish Chair Rentals.', 'error');
+      return;
+    }
+    if (isRentalPost && !newSchedule.trim()) {
+      notify('Enter available off-peak days & hours (e.g. Mon–Fri · 11:30 AM – 3 PM).', 'error');
+      return;
+    }
     const todayIso = getLocalTodayIso();
     let finalSchedule = newSchedule.trim() || null;
     let finalEndDate = newEndDate;
 
-    if (!preset.isJob) {
+    if (!preset.isJob && !isRentalPost) {
       if (!newStartDate) {
         notify('Please pick a Batch Start Date.', 'error');
         return;
@@ -272,22 +295,31 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     const rowPayload = {
       clinic_id: myClinic.id,
       listing_type: newType,
-      title: preset.label,
+      title: isRentalPost ? `${rentalUnit === 'half_day' ? 'Half-Day' : 'Hourly'} Off-Peak Chair` : preset.label,
       description: newDesc.trim() || `${preset.label} hosted at ${myClinic.clinic_name}.`,
       eligible_roles: preset.roles,
       student_fee: preset.fee,
       clinic_payout: preset.payout,
       duration_days: preset.days,
-      max_seats: preset.isJob ? 1 : Number(newMaxSeats) || 4,
+      max_seats: preset.isJob || isRentalPost ? 1 : Number(newMaxSeats) || 4,
       schedule_dates: finalSchedule,
-      case_tags: preset.isJob ? [] : newCaseTags,
-      salary_info: preset.isJob ? newSalary.trim() || 'Discuss directly' : null,
+      case_tags: preset.isJob ? [] : isRentalPost ? rentalIncluded : newCaseTags,
+      salary_info: preset.isJob ? newSalary.trim() || 'Discuss directly' : isRentalPost ? formatRentalRate({ rate: rentalRate, billing_unit: rentalUnit }) : null,
       status: 'open',
     };
-    if (!preset.isJob) {
+    if (!preset.isJob && !isRentalPost) {
       rowPayload.batch_start_date = newStartDate;
       rowPayload.batch_end_date = finalEndDate;
       rowPayload.auto_hide_expired = newAutoHide;
+    }
+    if (isRentalPost) {
+      rowPayload.rental_meta = {
+        rate: Number(rentalRate || 0),
+        billing_unit: rentalUnit,
+        buffer_mins: Number(rentalBuffer || 30),
+        included: rentalIncluded,
+        terms: rentalTerms.trim() || DEFAULT_RENTAL_TERMS,
+      };
     }
 
     let { error } = await supabase.from('listings').insert([rowPayload]);
@@ -338,7 +370,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     setNewSalary('');
     setWantAssisted(false);
     await loadClinicWorkspace(myClinic.id);
-    onListingCreated(preset.isJob ? 'jobs' : 'cohorts');
+    onListingCreated(preset.isJob ? 'jobs' : isRentalPost ? 'clinics_rental' : 'cohorts');
   }
 
   function openReschedule(listing) {
@@ -395,7 +427,8 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
     <div className="section-stack tone-scope-emerald">
       <SectionBanner
         accent="emerald"
-        motif="grid"
+        illustration={getBannerSrc('my-clinic')}
+        illustrationAlt="Host clinic applicant inbox, publish form and payouts"
         kicker="Host Clinic Portal"
         title={myClinic ? myClinic.clinic_name : 'Set Up Your Host Clinic'}
         subtitle="Manage your own job applicants, confirmed cohort seats, host payouts & new listings."
@@ -478,12 +511,12 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                 <div className="kpi-card kpi-dark">
                   <span>Pending Review</span>
                   <strong className="tabular">{inboxStats.pendingTotal}</strong>
-                  <small>{inboxStats.pendingJobs} job · {inboxStats.pendingTotal - inboxStats.pendingJobs} cohort awaiting approval</small>
+                  <small>{inboxStats.pendingJobs} job · {inboxStats.pendingRentals} chair · {Math.max(0, inboxStats.pendingTotal - inboxStats.pendingJobs - inboxStats.pendingRentals)} cohort</small>
                 </div>
                 <div className="kpi-card kpi-emerald">
                   <span>Job Applicants &amp; Confirmed Seats</span>
                   <strong className="tabular">{inboxStats.jobCount} / {inboxStats.confirmedCohorts}</strong>
-                  <small>Direct WhatsApp open for jobs &amp; approved cohorts</small>
+                  <small>{inboxStats.rentalCount} chair rental request{inboxStats.rentalCount === 1 ? '' : 's'}</small>
                 </div>
               </div>
 
@@ -517,6 +550,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                     { id: 'all', label: 'All' },
                     { id: 'jobs', label: 'Job Applicants' },
                     { id: 'cohorts', label: 'Cohort Observers' },
+                    { id: 'rentals', label: 'Chair Rentals' },
                     { id: 'pending', label: 'Pending' },
                     { id: 'confirmed', label: 'Confirmed / Shortlisted' },
                   ].map((f) => (
@@ -543,7 +577,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                     const waUrl = a.contactUnlocked && a.profiles?.phone
                       ? buildWhatsAppUrl(
                           a.profiles.phone,
-                          `Hi ${a.profiles.full_name}, this is ${myClinic.clinic_name} regarding your ${a.isJob ? 'application' : 'cohort seat'} for "${a.listing?.title}" on ${APP_NAME}.`
+                          `Hi ${a.profiles.full_name}, this is ${myClinic.clinic_name} regarding your ${a.isJob ? 'application' : a.isRental ? 'chair rental request' : 'cohort seat'} for "${a.listing?.title}" on ${APP_NAME}.`
                         )
                       : null;
                     return (
@@ -551,7 +585,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                         <div className="inbox-top">
                           <div>
                             <div className="badge-row">
-                              <span className={`badge ${a.isJob ? 'badge-blue' : 'badge-teal'}`}>{a.isJob ? 'Job' : 'Cohort'}</span>
+                              <span className={`badge ${a.isJob ? 'badge-blue' : a.isRental ? 'badge-sky' : 'badge-teal'}`}>{a.isJob ? 'Job' : a.isRental ? 'Chair Rental' : 'Cohort'}</span>
                               <span className={`status-pill status-${a.status}`}>{a.status}</span>
                               {a.profiles?.is_verified && <span className="verified-pill"><IconCheckCircle size={11} /> Verified</span>}
                             </div>
@@ -572,16 +606,24 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
 
                         <div className="inbox-actions">
                           {a.isJob ? (
-                            <select
-                              className="compact-select"
-                              value={a.status}
-                              onChange={(e) => updateApplicantStatus(a.id, e.target.value, true)}
-                            >
+                            <select className="compact-select" value={a.status} onChange={(e) => updateApplicantStatus(a.id, e.target.value, true, false)}>
                               <option value="pending">Pending Review</option>
                               <option value="approved">Shortlisted</option>
                               <option value="completed">Hired / Closed</option>
                               <option value="cancelled">Declined</option>
                             </select>
+                          ) : a.isRental ? (
+                            <div className="btn-group">
+                              <select className="compact-select" value={a.status} onChange={(e) => updateApplicantStatus(a.id, e.target.value, false, true)}>
+                                <option value="pending">Pending Request</option>
+                                <option value="approved">Accept (Unlock WA)</option>
+                                <option value="completed">Completed</option>
+                                <option value="cancelled">Declined</option>
+                              </select>
+                              <button type="button" className="btn-ghost btn-sm" onClick={() => setMouBooking(a)}>
+                                <IconFileText size={13} /> MoU Slip
+                              </button>
+                            </div>
                           ) : a.isConfirmed ? (
                             <select
                               className="compact-select"
@@ -650,7 +692,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                       onChange={(e) => {
                         const nextType = e.target.value;
                         setNewType(nextType);
-                        if (!PACKAGE_PRESETS[nextType].isJob && newStartDate) {
+                        if (!PACKAGE_PRESETS[nextType].isJob && !PACKAGE_PRESETS[nextType].isRental && newStartDate) {
                           setNewEndDate(computeBatchEndDate(newStartDate, PACKAGE_PRESETS[nextType].days));
                         }
                       }}
@@ -661,9 +703,10 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                       <option value="job_associate">Hire BDS Associate (Free Listing)</option>
                       <option value="job_visiting_mds">Hire Visiting MDS Specialist (Free Listing)</option>
                       <option value="job_assistant">Hire Dental Assistant (Free Listing)</option>
+                      <option value="chair_rental">Rent Off-Peak Chair (0% Commission Pilot)</option>
                     </select>
-                    {PACKAGE_PRESETS[newType].isJob ? (
-                      <input placeholder="Timings / Days (e.g. Full-Time · Tue–Sun)" value={newSchedule} onChange={(e) => setNewSchedule(e.target.value)} />
+                    {PACKAGE_PRESETS[newType].isJob || PACKAGE_PRESETS[newType].isRental ? (
+                      <input placeholder={PACKAGE_PRESETS[newType].isRental ? 'Off-Peak Days & Hours * (e.g. Mon–Fri · 11:30 AM – 3 PM)' : 'Timings / Days (e.g. Full-Time · Tue–Sun)'} value={newSchedule} onChange={(e) => setNewSchedule(e.target.value)} required={Boolean(PACKAGE_PRESETS[newType].isRental)} />
                     ) : (
                       <label className="input-group">
                         <span>Batch Start Date *</span>
@@ -682,6 +725,14 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                     )}
                     {PACKAGE_PRESETS[newType].isJob ? (
                       <input placeholder="Pay / Case Split (e.g. ₹22k–₹28k/mo)" value={newSalary} onChange={(e) => setNewSalary(e.target.value)} />
+                    ) : PACKAGE_PRESETS[newType].isRental ? (
+                      <div className="form-grid-2">
+                        <input type="number" min="100" step="50" placeholder="Fixed Rent ₹" value={rentalRate} onChange={(e) => setRentalRate(e.target.value)} required />
+                        <select value={rentalUnit} onChange={(e) => setRentalUnit(e.target.value)}>
+                          <option value="hour">Per Hour</option>
+                          <option value="half_day">Half-Day (3–4h)</option>
+                        </select>
+                      </div>
                     ) : (
                       <label className="input-group">
                         <span>Batch End Date (Auto)</span>
@@ -693,19 +744,41 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                         />
                       </label>
                     )}
-                    {!PACKAGE_PRESETS[newType].isJob && (
+                    {!PACKAGE_PRESETS[newType].isJob && !PACKAGE_PRESETS[newType].isRental && (
                       <input placeholder="Timings (e.g. 10 AM – 2 PM)" value={newTimings} onChange={(e) => setNewTimings(e.target.value)} />
                     )}
-                    {!PACKAGE_PRESETS[newType].isJob && (
+                    {!PACKAGE_PRESETS[newType].isJob && !PACKAGE_PRESETS[newType].isRental && (
                       <input type="number" min="1" max="6" placeholder="Max Seats" value={newMaxSeats} onChange={(e) => setNewMaxSeats(e.target.value)} />
                     )}
                     <input className={!PACKAGE_PRESETS[newType].isJob ? 'span-2' : ''} placeholder="Expected cases or role details..." value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
                   </div>
-                  {!PACKAGE_PRESETS[newType].isJob && (
+                  {!PACKAGE_PRESETS[newType].isJob && !PACKAGE_PRESETS[newType].isRental && (
                     <label className="inline-check">
                       <input type="checkbox" checked={newAutoHide} onChange={(e) => setNewAutoHide(e.target.checked)} />
                       <span>Auto-hide this batch from the public list once the scheduled date is over</span>
                     </label>
+                  )}
+                  {PACKAGE_PRESETS[newType].isRental && (
+                    <div className="form-stack">
+                      <label className="input-group" style={{ maxWidth: 260 }}>
+                        <span>Sterilization Turnaround Buffer (mins)</span>
+                        <input type="number" min="15" max="90" step="5" value={rentalBuffer} onChange={(e) => setRentalBuffer(e.target.value)} />
+                      </label>
+                      <div>
+                        <label className="field-label">What’s Included in This Slot Rent?</label>
+                        <div className="chip-wrap" style={{ marginTop: 6 }}>
+                          {RENTAL_INCLUSIONS.map((inc) => (
+                            <button type="button" key={inc} className={`chip ${rentalIncluded.includes(inc) ? 'chip-active' : ''}`} onClick={() => toggleTag(inc, rentalIncluded, setRentalIncluded)}>
+                              {inc}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <label className="input-group">
+                        <span>Host T&amp;Cs &amp; Responsibility Split (editable)</span>
+                        <textarea rows="5" value={rentalTerms} onChange={(e) => setRentalTerms(e.target.value)} />
+                      </label>
+                    </div>
                   )}
 
                   {PACKAGE_PRESETS[newType].isJob ? (
@@ -721,6 +794,8 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                         </select>
                       )}
                     </div>
+                  ) : PACKAGE_PRESETS[newType].isRental ? (
+                    <p className="muted small">Registered BDS/MDS doctors only. Zero pilot commission — host contact unlocks when you accept a request in Applicant Inbox.</p>
                   ) : (
                     <>
                       <label className="field-label">Highlight Case Mix</label>
@@ -749,15 +824,16 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                       <tbody>
                         {myListings.map((l) => {
                           const isJob = l.listing_type.startsWith('job_');
+                          const isRental = l.listing_type === 'chair_rental';
                           const confirmed = seatCounts[l.id] || 0;
                           const appCount = applicants.filter((a) => a.listing_id === l.id && a.status !== 'cancelled').length;
                           return (
                             <tr key={l.id}>
                               <td><strong>{l.title}</strong></td>
                               <td className="small muted">{l.schedule_dates || 'TBA'}</td>
-                              <td>{isJob ? 'Free' : formatINR(l.student_fee)}</td>
-                              <td className="fee-strong">{isJob ? 'Free Listing' : formatINR(l.clinic_payout)}</td>
-                              <td>{isJob ? '—' : `${confirmed} / ${l.max_seats || 4}`}</td>
+                              <td>{isJob ? 'Free' : isRental ? formatRentalRate(l.rental_meta) : formatINR(l.student_fee)}</td>
+                              <td className="fee-strong">{isJob ? 'Free Listing' : isRental ? 'Direct Rent (0% Fee)' : formatINR(l.clinic_payout)}</td>
+                              <td>{isJob || isRental ? '—' : `${confirmed} / ${l.max_seats || 4}`}</td>
                               <td>
                                 <button type="button" className="btn-link" onClick={() => { setListingFilter(l.id); setClinicTab('inbox'); }}>
                                   {appCount} view
@@ -770,7 +846,7 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
                                   ) : (
                                     <span className={`status-pill status-${l.status === 'open' ? 'approved' : 'pending'}`}>{l.status}</span>
                                   )}
-                                  {!isJob && (
+                                  {!isJob && !isRental && (
                                     <button type="button" className="btn-link small" onClick={() => openReschedule(l)}>
                                       Reschedule
                                     </button>
@@ -828,6 +904,53 @@ export default function MyClinicView({ user, myClinic, seatCounts = {}, monetiza
               </label>
               <button type="submit" className="btn-primary btn-block">Save New Date &amp; Set Live</button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {mouBooking && (
+        <div className="modal-backdrop" onClick={() => setMouBooking(null)}>
+          <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head no-print">
+              <h2>Chair-Rental Agreement Slip (MoU)</h2>
+              <button className="icon-close" onClick={() => setMouBooking(null)}><IconX size={18} /></button>
+            </div>
+            <div className="printable-area">
+              <div className="doc-header">
+                <div>
+                  <span className="doc-kicker">{APP_NAME} · Temporary Chair-Use Slip</span>
+                  <h3>{myClinic?.clinic_name}{myClinic?.branch_label ? ` — ${myClinic.branch_label}` : ''}</h3>
+                </div>
+                <div className="doc-meta">Status: {mouBooking.status}<br />Ref: #{String(mouBooking.id || '').slice(0, 8)}</div>
+              </div>
+              <table className="doc-table" style={{ marginBottom: 12 }}>
+                <tbody>
+                  <tr>
+                    <td><strong>Visiting Doctor:</strong> {mouBooking.profiles?.full_name || '—'}</td>
+                    <td><strong>Reg. No.:</strong> {mouBooking.profiles?.reg_number || '—'}</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Listing:</strong> {mouBooking.listing?.title || 'Off-Peak Chair'}</td>
+                    <td><strong>Fixed Slot Rent:</strong> {formatRentalRate(mouBooking.listing?.rental_meta)}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan="2"><strong>Request Details:</strong> {mouBooking.note || '—'}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan="2"><strong>Included:</strong> {(mouBooking.listing?.rental_meta?.included || []).join(', ') || 'As agreed'}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <pre className="terms-preview-box" style={{ background: '#f8fafc', color: '#0f172a' }}>{mouBooking.listing?.rental_meta?.terms || DEFAULT_RENTAL_TERMS}</pre>
+              <div className="doc-sign-row" style={{ marginTop: 24 }}>
+                <div>Host Clinic Sign &amp; Seal<br />___________________________</div>
+                <div>Visiting Clinician Sign &amp; Reg No.<br />___________________________</div>
+              </div>
+            </div>
+            <div className="modal-actions no-print">
+              <button className="btn-primary" onClick={() => window.print()}><IconPrinter size={15} /> Print / Save PDF</button>
+              <button className="btn-ghost" onClick={() => setMouBooking(null)}>Close</button>
+            </div>
           </div>
         </div>
       )}

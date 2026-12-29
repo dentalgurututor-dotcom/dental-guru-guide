@@ -8,6 +8,7 @@ import {
   ORGANIZER_WHATSAPP,
   buildWhatsAppUrl,
   formatINR,
+  getBannerSrc,
   hasValidOrganizerWhatsApp,
   normalizePhone,
 } from '../config';
@@ -28,7 +29,7 @@ import {
   IconTrendingUp,
   IconX,
 } from './Icons';
-import { PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
+import { HowItWorksStrip, PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
 import AreaAutocomplete from './AreaAutocomplete';
 import { matchesLocationSearch, resolveCanonicalArea } from '../utils/locations';
 
@@ -184,7 +185,8 @@ export default function JobsView({
     <div className="section-stack tone-scope-blue">
       <SectionBanner
         accent="blue"
-        motif="arch"
+        illustration={getBannerSrc('jobs')}
+        illustrationAlt="Dental job openings and visiting MDS availability calendar strip"
         kicker="Hiring & On-Call Desk"
         title="Dental Jobs & Visiting MDS Consultants"
         subtitle="Free associate, assistant & specialist postings — plus optional pre-screened shortlists."
@@ -201,6 +203,14 @@ export default function JobsView({
             </button>
           </>
         }
+      />
+
+      <HowItWorksStrip
+        steps={[
+          'Open Roles: click any job to view full clinic details and apply free.',
+          'Visiting MDS: filter verified specialists by specialty & Mon–Sun days.',
+          'Short on time? Clinics can request an optional Assisted Shortlist.',
+        ]}
       />
 
       <div className="subtabs">

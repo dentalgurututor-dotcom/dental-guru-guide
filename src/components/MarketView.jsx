@@ -3,7 +3,7 @@ import { useDebounce } from '../utils/useDebounce';
 import { useBookmarks } from '../utils/useBookmarks';
 import { checkRateLimit, isMissingColumnError } from '../utils/appUtils';
 import { convertFileToWebP } from '../utils/imageWebp';
-import { PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
+import { HowItWorksStrip, PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
 import AreaAutocomplete from './AreaAutocomplete';
 import { matchesLocationSearch, resolveCanonicalArea } from '../utils/locations';
 import { supabase } from '../supabaseClient';
@@ -11,6 +11,7 @@ import {
   MARKET_CATEGORIES,
   buildWhatsAppUrl,
   formatINR,
+  getBannerSrc,
   normalizePhone,
   safeImageSrc,
 } from '../config';
@@ -148,11 +149,20 @@ export default function MarketView({
     <div className="section-stack">
       <SectionBanner
         accent="slate"
-        motif="grid"
+        illustration={getBannerSrc('market')}
+        illustrationAlt="Used dental chair, autoclave and RVG sensor equipment exchange"
         kicker="Equipment Exchange"
         title="Used Equipment & Clinic Space Board"
         subtitle="Direct dentist-to-dentist chairs, autoclaves, RVG sensors & clinic leases — zero listing commission."
         actions={<button className="btn-banner-primary btn-sm" onClick={() => setShowPost(true)}><IconPlus size={15} /> Post Listing</button>}
+      />
+
+      <HowItWorksStrip
+        steps={[
+          'Browse used chairs, autoclaves, RVGs or full clinic rooms by Bengaluru area.',
+          'Upload a listing free — phone photos auto-compress to lightweight WebP.',
+          'Message the seller directly on WhatsApp with zero commission.',
+        ]}
       />
 
       {!v2Ready && (

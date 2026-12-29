@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { APP_CITY_TAG, APP_NAME, ROLE_LABELS, formatINR } from '../config';
+import { APP_CITY_TAG, APP_NAME, ROLE_LABELS, formatINR, getBannerSrc } from '../config';
 import { CLINICAL_QUIZ_BANK } from '../data/contentData';
 import {
   IconArrowRight,
@@ -8,6 +8,7 @@ import {
   IconBriefcase,
   IconBuilding,
   IconCalculator,
+  IconChair,
   IconCheckCircle,
   IconClipboardCheck,
   IconGraduationCap,
@@ -43,7 +44,8 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
     { id: 'cohorts', title: 'Immersion Cohorts', desc: 'Batch-ticket schedule for 3–4 observer rotations shadowing rotary endo, Zirconia & scanners.', tag: 'From ₹1,499', accent: 'emerald', icon: IconStethoscope, cta: 'Browse batches' },
     { id: 'jobs', title: 'Jobs & Visiting MDS', desc: 'Master-detail job board plus visiting MDS availability calendar strips & Assisted Shortlist.', tag: 'Free + Assisted', accent: 'blue', icon: IconBriefcase, cta: 'Open hiring desk' },
     { id: 'clinics', title: 'Opt-In Clinic Atlas', desc: 'Filter multi-chair Bengaluru practices by area, chairs & verified clinical equipment.', tag: 'Directory', accent: 'sage', icon: IconBuilding, cta: 'Explore clinics' },
-    { id: 'tools_calc', target: 'tools', subTab: 'calc', title: 'Cost Calculator & Lab Quotes', desc: 'Break-even sliders, SVG cost breakdown, procedure margins & LA dose calculator.', tag: 'Browser Tool', accent: 'amber', icon: IconCalculator, cta: 'Open calculator' },
+    { id: 'chair_rental', target: 'clinics', subTab: 'rental', title: 'Off-Peak Chair Rental', desc: 'Rent an idle chair by the hour or half-day for your own patients (0% pilot fee · verified BDS/MDS).', tag: 'New Pilot', accent: 'sky', icon: IconChair, cta: 'Browse chairs' },
+    { id: 'tools_calc', target: 'tools', subTab: 'calc', title: 'My Clinic Cost Calculator', desc: 'Work out what YOUR clinic costs per hour so you price patients right (not chair rent).', tag: 'Owner Tool', accent: 'amber', icon: IconCalculator, cta: 'Open calculator' },
     { id: 'tools_check', target: 'tools', subTab: 'checklist', title: 'Ops Checklist & Survival Pack', desc: 'Autoclave/BMW ring, local Follow-Up WhatsApp queue & ₹299 EN/ಕನ್ನಡ printable kit.', tag: 'Safety + PDF', accent: 'amber', icon: IconClipboardCheck, cta: 'Open checklist' },
     { id: 'learn_assistant', target: 'learn', subTab: 'assistant', title: 'Assistant Academy', desc: '5 chairside SOP modules with EN / ಕನ್ನಡ / हिन्दी cue phrases, copy button & badge.', tag: 'Free Training', accent: 'indigo', icon: IconGraduationCap, cta: 'Start modules' },
     { id: 'learn_quiz', target: 'learn', subTab: 'quiz', title: 'Daily Quiz & FDI Chart', desc: 'Focused 1-by-1 MCQ drill (Easy/Med/Hard) plus an interactive Adult FDI Tooth Chart.', tag: 'Daily Habit', accent: 'indigo', icon: IconBrain, cta: 'Launch studio' },
@@ -85,12 +87,13 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
         </div>
 
         <div className="hero-preview-card">
+          <img src={getBannerSrc('hero-hub')} alt="Dental Guru Guide workspace overview" className="hero-illus-img" width="360" height="190" decoding="async" />
           <div className="widget-tabs" role="tablist">
             <button className={widgetTab === 'pulse' ? 'active' : ''} onClick={() => setWidgetTab('pulse')}>
               <span className="live-dot" /> Live Pulse
             </button>
             <button className={widgetTab === 'rate' ? 'active' : ''} onClick={() => setWidgetTab('rate')}>
-              Chair Rate
+              My Chair Cost
             </button>
             <button className={widgetTab === 'quiz' ? 'active' : ''} onClick={() => setWidgetTab('quiz')}>
               1-Q Quiz
@@ -134,9 +137,9 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
           {widgetTab === 'rate' && (
             <div className="widget-body quick-calc-widget">
               <div className="quick-rate-readout">
-                <span className="muted small">Estimated Break-Even Chair Rate</span>
+                <span className="not-rent-badge">Your Clinic’s Own Cost (Not Chair Rent)</span>
                 <strong className="tabular">{formatINR(quickRate)}<span>/hr</span></strong>
-                <small className="muted">Based on {quickHours} booked hrs/mo ({quickChairs} chair{quickChairs === 1 ? '' : 's'} × 25d × 4h)</small>
+                <small className="muted">Min patient billing/hr to cover {formatINR(quickOverhead)} over {quickHours} hrs</small>
               </div>
               <label className="slider-field">
                 <span>Monthly Fixed Overhead: <strong>{formatINR(quickOverhead)}</strong></span>
@@ -146,9 +149,14 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
                 <span>Active Chairs: <strong>{quickChairs}</strong></span>
                 <input type="range" min="1" max="6" step="1" value={quickChairs} onChange={(e) => setQuickChairs(Number(e.target.value))} />
               </label>
-              <button className="preview-link-btn" onClick={() => onNavigate('tools', 'calc')}>
-                Open full procedure fee calculator <IconArrowRight size={14} />
-              </button>
+              <div className="widget-dual-links">
+                <button className="preview-link-btn" onClick={() => onNavigate('tools', 'calc')}>
+                  Full fee calculator <IconArrowRight size={14} />
+                </button>
+                <button className="preview-link-btn sky" onClick={() => onNavigate('clinics', 'rental')}>
+                  Rent a chair instead <IconArrowRight size={14} />
+                </button>
+              </div>
             </div>
           )}
 

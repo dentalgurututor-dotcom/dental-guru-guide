@@ -229,3 +229,18 @@ test('Same-named clinics remain strictly separate with branch disambiguation', (
   assert.equal(dups.get('cd dental'), 2);
   assert.notEqual(formatClinicDisplayLabel(clinics[0], dups), formatClinicDisplayLabel(clinics[1], dups));
 });
+
+import { isCohortListing } from '../src/utils/batchDates.js';
+import { getBannerSrc } from '../src/config.js';
+import { DEFAULT_RENTAL_TERMS, EXAMPLE_CHAIR_RENTALS, formatRentalRate } from '../src/data/chairRentalData.js';
+
+test('Chair rental listings are never mistaken for expired cohort batches', () => {
+  const rental = { listing_type: 'chair_rental', schedule_dates: 'Sat 26', created_at: '2026-12-01T00:00:00Z' };
+  assert.equal(isCohortListing(rental), false);
+  assert.equal(isBatchExpired(rental, '2027-02-01'), false);
+  assert.equal(formatRentalRate({ rate: 900, billing_unit: 'hour' }), '₹900/hr');
+  assert.equal(formatRentalRate({ rate: 2200, billing_unit: 'half_day' }), '₹2,200/half-day');
+  assert.ok(DEFAULT_RENTAL_TERMS.includes('informed consent'));
+  assert.ok(EXAMPLE_CHAIR_RENTALS.every((r) => r.isDemo === true));
+  assert.equal(getBannerSrc('chair-rental'), '/banners/chair-rental.svg');
+});

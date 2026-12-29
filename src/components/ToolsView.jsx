@@ -8,6 +8,7 @@ import {
   SURVIVAL_PACK_CONFIG,
   buildWhatsAppUrl,
   formatINR,
+  getBannerSrc,
   hasValidOrganizerWhatsApp,
   isMissingTableError,
   normalizePhone,
@@ -37,7 +38,7 @@ import {
   IconTooth,
   IconX,
 } from './Icons';
-import { FdiToothChart, ProgressRing, SectionBanner } from './UiPrimitives';
+import { FdiToothChart, HowItWorksStrip, ProgressRing, SectionBanner } from './UiPrimitives';
 import { FollowUpQueue, LaDoseCalculator } from './ChairsideWidgets';
 import AreaAutocomplete from './AreaAutocomplete';
 import { resolveCanonicalArea } from '../utils/locations';
@@ -82,7 +83,7 @@ function getDeviceKey() {
   }
 }
 
-export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monetizationReady, notify }) {
+export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monetizationReady, onOpenChairRental, notify }) {
   const userScope = user?.id || 'guest';
   const calcKey = `${CALC_STORAGE_PREFIX}${userScope}`;
   const customTasksKey = `${CUSTOM_TASKS_PREFIX}${userScope}`;
@@ -529,10 +530,11 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
       <div className="no-print">
         <SectionBanner
           accent="amber"
-          motif="pulse"
+          illustration={getBannerSrc('tools')}
+          illustrationAlt="Clinic operating cost breakdown, LA max dose syringe and BMW safety bins"
           kicker="Operatory Economics & Safety"
           title="Clinic Operations Suite"
-          subtitle="Break-even calculator, LA dose reference, autoclave/BMW checklist, local follow-ups & EN/ಕನ್ನಡ kit."
+          subtitle="Everyday calculators for YOUR clinic — monthly operating cost (not chair rent), LA dose safety, autoclave logs & follow-ups."
         />
       </div>
 
@@ -562,7 +564,21 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
 
       {/* SUBTAB 1: COST CALCULATOR + SPONSORED LAB QUOTE SLOT */}
       {subTab === 'calc' && (
-        <div className="calc-layout">
+        <div className="section-stack">
+          <div className="not-rent-callout">
+            <div>
+              <strong>What this calculator does (Not Chair Rental Price):</strong>
+              <p className="muted small" style={{ margin: '2px 0 0' }}>
+                Enter <strong>your own clinic’s</strong> monthly rent, salaries &amp; EMIs to see what it costs you to run 1 chair for an hour — and what minimum fee to charge patients.
+              </p>
+            </div>
+            {onOpenChairRental && (
+              <button type="button" className="btn-ghost btn-sm" onClick={onOpenChairRental}>
+                Looking to rent a chair? →
+              </button>
+            )}
+          </div>
+          <div className="calc-layout">
           <div className="panel-card form-stack">
             <div className="panel-head-inline">
               <h3>Monthly Fixed Overheads</h3>
@@ -621,12 +637,12 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
           <div className="calc-results-col">
             <div className="kpi-row">
               <div className="kpi-card kpi-dark">
-                <span>Break-Even Chair Rate</span>
+                <span>Your Cost to Run 1 Chair</span>
                 <strong>{formatINR(Math.round(calcStats.breakEvenHr))}/hr</strong>
-                <small>Overhead: {formatINR(calcStats.fixed)} / {calcStats.totalHours} hrs</small>
+                <small>Min patient billing/hr · NOT chair rent</small>
               </div>
               <div className="kpi-card kpi-emerald">
-                <span>Target Rate (with Surplus)</span>
+                <span>Target Patient Fee Rate</span>
                 <strong>{formatINR(Math.round(calcStats.targetHr))}/hr</strong>
                 <small>Incl. {formatINR(calc.targetSurplus)}/mo surplus</small>
               </div>
@@ -661,8 +677,8 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
                       <th>Procedure</th>
                       <th>Time</th>
                       <th>Consum. + Lab</th>
-                      <th>Break-Even</th>
-                      <th>Target Fee</th>
+                      <th>Min Patient Fee</th>
+                      <th>Target Patient Fee</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -732,6 +748,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
                 Illustrative planning estimate only — excludes specialist consultant splits, taxes, and complex retreatments.
               </p>
             </div>
+          </div>
           </div>
         </div>
       )}
@@ -975,7 +992,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
                       {activeTemplate === 'postop' && 'Patient Post-Operative Care Instructions'}
                       {activeTemplate === 'consent' && 'Patient Informed Consent Templates'}
                       {activeTemplate === 'labrx' && 'Dental Laboratory Work Authorization (Rx)'}
-                      {activeTemplate === 'stock' && 'Monthly Stock Reorder & Break-Even Sheet'}
+                      {activeTemplate === 'stock' && 'Monthly Stock Reorder & Operating Cost Sheet'}
                     </h3>
                   </div>
                   <div className="doc-meta">{printClinicPhone || 'Phone: ________________'}<br />Date: ________________</div>
@@ -1053,7 +1070,7 @@ export default function ToolsView({ user, initialSubTab = 'calc', v2Ready, monet
                 {activeTemplate === 'stock' && (
                   <div className="form-stack">
                     <p className="doc-note">
-                      Monthly Fixed Overhead: <strong>{formatINR(calcStats.fixed)}</strong> · Productive Hours: <strong>{calcStats.totalHours} hrs</strong> · Break-Even Rate: <strong>{formatINR(Math.round(calcStats.breakEvenHr))}/hr</strong>
+                      Monthly Fixed Overhead: <strong>{formatINR(calcStats.fixed)}</strong> · Productive Hours: <strong>{calcStats.totalHours} hrs</strong> · Operating Cost: <strong>{formatINR(Math.round(calcStats.breakEvenHr))}/hr</strong>
                     </p>
                     <table className="doc-table">
                       <thead>

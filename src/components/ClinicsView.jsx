@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { EQUIPMENT_OPTIONS, safeHttpUrl } from '../config';
+import { EQUIPMENT_OPTIONS, getBannerSrc, safeHttpUrl } from '../config';
 import { EXAMPLE_CLINICS } from '../data/contentData';
 import { useDebounce } from '../utils/useDebounce';
 import { buildDuplicateClinicNames, getClinicBranchHint, matchesLocationSearch, resolveCanonicalArea } from '../utils/locations';
 import { IconBuilding, IconChair, IconCheckCircle, IconExternalLink, IconMapPin, IconRefresh, IconSearch } from './Icons';
-import { PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
+import { HowItWorksStrip, PaginationBar, SectionBanner, SkeletonCardGrid } from './UiPrimitives';
+import ChairRentalView from './ChairRentalView';
 
-export default function ClinicsView({ clinics, listings, loading, showSamples, onToggleSamples, geoQuery, onGeoQuery, onRefresh, onJumpToSlots, onAddClinic }) {
+export default function ClinicsView({ user, clinics, listings, loading, rentalReady, initialSubTab = 'directory', showSamples, onToggleSamples, geoQuery, onGeoQuery, onRefresh, onJumpToSlots, onAddClinic, onHostRental, notify }) {
+  const [subTab, setSubTab] = useState(initialSubTab || 'directory');
   const [selectedTag, setSelectedTag] = useState('');
+  useEffect(() => { if (initialSubTab) setSubTab(initialSubTab); }, [initialSubTab]);
   const [filterMode, setFilterMode] = useState('all');
   const [zoneFilter, setZoneFilter] = useState('All');
   const [chairFilter, setChairFilter] = useState('any');
@@ -56,13 +59,47 @@ export default function ClinicsView({ clinics, listings, loading, showSamples, o
 
   return (
     <div className="section-stack tone-scope-sage">
+      <div className="subtabs">
+        <button className={subTab === 'directory' ? 'active' : ''} onClick={() => setSubTab('directory')}>
+          <IconBuilding size={15} /> Clinic Directory ({source.length})
+        </button>
+        <button className={subTab === 'rental' ? 'active' : ''} onClick={() => setSubTab('rental')}>
+          <IconChair size={15} /> Off-Peak Chair Rental
+        </button>
+      </div>
+
+      {subTab === 'rental' ? (
+        <ChairRentalView
+          user={user}
+          listings={listings}
+          loading={loading}
+          rentalReady={rentalReady}
+          showSamples={showSamples}
+          onToggleSamples={onToggleSamples}
+          geoQuery={geoQuery}
+          onGeoQuery={onGeoQuery}
+          onRefresh={onRefresh}
+          onHostRental={onHostRental}
+          notify={notify}
+        />
+      ) : (
+        <>
       <SectionBanner
         accent="sage"
-        motif="grid"
+        illustration={getBannerSrc('clinics')}
+        illustrationAlt="Opt-in Bengaluru clinic directory map with verified chair badge"
         kicker="Opt-In Practice Atlas"
         title="Verified Opt-In Clinic Directory"
-        subtitle="Explore multi-chair Bengaluru practices by zone, chair setup & equipment — zero scraped phonebooks."
+        subtitle="Browse real multi-chair clinics that opted in directly — filter by area, chairs & equipment. Separate clinics with the same name never mix."
         actions={<button className="btn-banner-primary btn-sm" onClick={onAddClinic}>Register Your Clinic</button>}
+      />
+
+      <HowItWorksStrip
+        steps={[
+          'Pick a Bengaluru zone pill (HSR, Koramangala, etc.) or search by pin code.',
+          'Check chair count, verified badge & modern equipment tags.',
+          'Tap Open Slots to view only that exact clinic’s batches — or switch to Chair Rental.',
+        ]}
       />
 
       {zones.length > 0 && (
@@ -170,6 +207,8 @@ export default function ClinicsView({ clinics, listings, loading, showSamples, o
         </div>
       )}
       <PaginationBar page={page} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
+        </>
+      )}
     </div>
   );
 }

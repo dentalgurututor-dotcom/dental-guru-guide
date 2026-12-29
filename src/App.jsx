@@ -78,6 +78,7 @@ export default function App() {
     }
     return 'home';
   });
+  const [clinicsSubTab, setClinicsSubTab] = useState('directory');
   const [toolsSubTab, setToolsSubTab] = useState('calc');
   const [learnSubTab, setLearnSubTab] = useState('assistant');
   const [showMoreDrawer, setShowMoreDrawer] = useState(false);
@@ -111,6 +112,7 @@ export default function App() {
   const [marketItems, setMarketItems] = useState([]);
   const [v2Ready, setV2Ready] = useState(false);
   const [monetizationReady, setMonetizationReady] = useState(false);
+  const [rentalReady, setRentalReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [dbError, setDbError] = useState('');
   const [circuitBanner, setCircuitBanner] = useState(null);
@@ -198,6 +200,7 @@ export default function App() {
     }
     setTab(targetTab);
     if (targetTab === 'cohorts' && sub !== 'keep_clinic') setClinicFilter(null);
+    if (targetTab === 'clinics' && sub) setClinicsSubTab(sub);
     if (targetTab === 'tools' && sub) setToolsSubTab(sub);
     if (targetTab === 'learn' && sub) setLearnSubTab(sub);
     setShowMoreDrawer(false);
@@ -319,7 +322,7 @@ export default function App() {
         supabase
           .from('listings')
           .select(
-            'id, clinic_id, listing_type, title, description, eligible_roles, student_fee, duration_days, max_seats, schedule_dates, batch_start_date, batch_end_date, auto_hide_expired, case_tags, salary_info, status, created_at, clinics(id, clinic_name, branch_label, area, area_key, pincode, address, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees)'
+            'id, clinic_id, listing_type, title, description, eligible_roles, student_fee, duration_days, max_seats, schedule_dates, batch_start_date, batch_end_date, auto_hide_expired, rental_meta, case_tags, salary_info, status, created_at, clinics(id, clinic_name, branch_label, area, area_key, pincode, address, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees)'
           )
           .eq('status', 'open')
           .order('created_at', { ascending: false }),
@@ -332,13 +335,16 @@ export default function App() {
       ]);
 
       let finalListData = listRes.data;
+      if (!listRes.error) setRentalReady(true);
       if (listRes.error) {
+        if (isMissingColumnError(listRes.error, 'rental_meta')) setRentalReady(false);
         if (
           isMissingColumnError(listRes.error, 'batch_start_date') ||
           isMissingColumnError(listRes.error, 'batch_end_date') ||
           isMissingColumnError(listRes.error, 'auto_hide_expired') ||
           isMissingColumnError(listRes.error, 'branch_label') ||
-          isMissingColumnError(listRes.error, 'area_key')
+          isMissingColumnError(listRes.error, 'area_key') ||
+          isMissingColumnError(listRes.error, 'rental_meta')
         ) {
           const fbList = await supabase
             .from('listings')
@@ -460,6 +466,7 @@ export default function App() {
       const { targetTab, sub } = pendingRoute;
       setPendingRoute(null);
       setTab(targetTab);
+      if (targetTab === 'clinics' && sub) setClinicsSubTab(sub);
       if (targetTab === 'tools' && sub) setToolsSubTab(sub);
       if (targetTab === 'learn' && sub) setLearnSubTab(sub);
       return;
@@ -808,6 +815,7 @@ export default function App() {
       setShowAuthModal(true);
       return;
     }
+    if (item.listing_type === 'chair_rental') { navigate('clinics', 'rental'); return; }
     if (user.role === 'student_intern' && (item.listing_type === 'job_associate' || item.listing_type === 'job_visiting_mds' || item.listing_type === 'mentorship')) {
       notify('Unregistered interns/students can only reserve Observership cohorts or assistant openings.', 'error');
       return;
@@ -1084,6 +1092,9 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
 
             {tab === 'clinics' && (
               <ClinicsView
+                user={user}
+                initialSubTab={clinicsSubTab}
+                rentalReady={rentalReady}
                 clinics={clinics}
                 listings={listings}
                 loading={loading}
@@ -1101,11 +1112,13 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                   navigate('cohorts', 'keep_clinic');
                 }}
                 onAddClinic={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+                onHostRental={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+                notify={notify}
               />
             )}
 
             {tab === 'tools' && (
-              <ToolsView user={user} initialSubTab={toolsSubTab} v2Ready={v2Ready} monetizationReady={monetizationReady} notify={notify} />
+              <ToolsView user={user} initialSubTab={toolsSubTab} v2Ready={v2Ready} monetizationReady={monetizationReady} onOpenChairRental={() => navigate('clinics', 'rental')} notify={notify} />
             )}
 
             {tab === 'learn' && (
@@ -1143,13 +1156,14 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 myClinic={myClinic}
                 seatCounts={seatCounts}
                 monetizationReady={monetizationReady}
+                rentalReady={rentalReady}
                 onClinicSaved={(data) => {
                   setMyClinic(data);
                   publicCache.invalidate('public_snapshot'); loadPublicData(true);
                 }}
                 onListingCreated={async (destTab) => {
                   publicCache.invalidate('public_snapshot'); await loadPublicData(true);
-                  navigate(destTab);
+                  if (destTab === 'clinics_rental') navigate('clinics', 'rental'); else navigate(destTab);
                 }}
                 notify={notify}
               />
@@ -1252,7 +1266,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
               <button className="icon-close" onClick={() => setShowMoreDrawer(false)}><IconX size={18} /></button>
             </div>
             <div className="drawer-grid">
-              <button onClick={() => navigate('clinics')}><IconBuilding size={18} /> Clinics Directory</button>
+              <button onClick={() => navigate('clinics', 'directory')}><IconBuilding size={18} /> Clinics Directory</button>
+              <button onClick={() => navigate('clinics', 'rental')}><IconStethoscope size={18} /> Chair Rental</button>
               <button onClick={() => navigate('tools', 'checklist')}><IconClipboardCheck size={18} /> Ops Checklist</button>
               <button onClick={() => navigate('tools', 'pack')}><IconFileText size={18} /> Survival Pack ₹299</button>
               <button onClick={() => navigate('learn', 'assistant')}><IconGraduationCap size={18} /> Assistant Academy</button>

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { checkRateLimit } from '../utils/appUtils';
-import { EmptyState, FdiToothChart, PaginationBar, ProgressRing, SectionBanner, SkeletonRows } from './UiPrimitives';
+import { EmptyState, FdiToothChart, HowItWorksStrip, PaginationBar, ProgressRing, SectionBanner, SkeletonRows } from './UiPrimitives';
 import { supabase } from '../supabaseClient';
-import { MENTOR_CATEGORIES, ROLE_LABELS, todayIsoDate } from '../config';
+import { MENTOR_CATEGORIES, ROLE_LABELS, getBannerSrc, todayIsoDate } from '../config';
 import {
   ASSISTANT_MODULES,
   CLINICAL_QUIZ_BANK,
@@ -340,10 +340,19 @@ export default function LearnView({
     <div className="section-stack">
       <SectionBanner
         accent="indigo"
-        motif="tooth"
+        illustration={getBannerSrc('learn')}
+        illustrationAlt="Interactive FDI tooth arch, multi-language cues and 30-question quiz"
         kicker="Dental Study Studio"
         title="Assistant Academy, Clinical Drill & Mentor Q&A"
         subtitle="Multi-language chairside SOPs, focused 1-by-1 MCQ practice & interactive FDI adult tooth chart."
+      />
+
+      <HowItWorksStrip
+        steps={[
+          'Assistant Academy: 5 free chairside SOPs with EN / ಕನ್ನಡ / हिन्दी cue phrases.',
+          'Daily Quiz & FDI Chart: 30 balanced MCQs + interactive adult tooth chart (11–48).',
+          'Ask a Mentor: post practical doubts anonymously or named.',
+        ]}
       />
 
       <div className="subtabs">

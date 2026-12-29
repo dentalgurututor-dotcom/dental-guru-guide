@@ -53,6 +53,7 @@ export const MENTOR_CATEGORIES = [
 
 export const COHORT_TYPES = ['cohort_2day', 'cohort_7day', 'observership', 'mentorship', 'specialty_shadowing'];
 export const JOB_TYPES = ['job_associate', 'job_visiting_mds', 'job_assistant'];
+export const RENTAL_TYPES = ['chair_rental'];
 
 export const PACKAGE_PRESETS = {
   cohort_2day: {
@@ -121,7 +122,29 @@ export const PACKAGE_PRESETS = {
     roles: ['assistant', 'student_intern', 'bds'],
     isJob: true,
   },
+  chair_rental: {
+    label: 'Off-Peak Dental Chair Rental',
+    shortLabel: 'Chair Rental',
+    fee: 0,
+    payout: 0,
+    payoutNote: '0% pilot commission — host sets fixed slot rent',
+    days: 0,
+    maxSeats: 1,
+    roles: ['bds', 'mds'],
+    isJob: false,
+    isRental: true,
+  },
 };
+
+// Banner media switch: flip USE_REAL_BANNER_PHOTOS to true once real JPG/WebP photos are added in public/banners/photos/
+export const USE_REAL_BANNER_PHOTOS = false;
+export const BANNER_PHOTO_EXT = 'jpg'; // 'jpg' or 'webp'
+
+export function getBannerSrc(key) {
+  return USE_REAL_BANNER_PHOTOS
+    ? `/banners/photos/${key}.${BANNER_PHOTO_EXT}`
+    : `/banners/${key}.svg`;
+}
 
 export const ROLE_LABELS = {
   student_intern: 'Final-Year / Intern',

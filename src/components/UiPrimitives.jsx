@@ -139,17 +139,50 @@ function DentalHeaderMotif({ variant = 'tooth' }) {
   );
 }
 
-export function SectionBanner({ kicker, title, subtitle, accent = 'emerald', motif = 'tooth', actions }) {
+export function SectionBanner({ kicker, title, subtitle, accent = 'emerald', motif = 'tooth', illustration = '', illustrationAlt = '', actions }) {
+  const isPhoto = illustration.includes('/photos/');
   return (
-    <section className={`section-banner tone-${accent}`}>
-      <DentalHeaderMotif variant={motif} />
-      <div className="section-banner-copy">
-        {kicker && <span className="section-kicker">{kicker}</span>}
-        <h2 className="section-banner-title">{title}</h2>
-        {subtitle && <p className="section-banner-sub">{subtitle}</p>}
+    <section className={`section-banner tone-${accent} ${illustration ? 'has-illustration' : ''}`}>
+      {!illustration && <DentalHeaderMotif variant={motif} />}
+      <div className="section-banner-left">
+        <div className="section-banner-copy">
+          {kicker && <span className="section-kicker">{kicker}</span>}
+          <h2 className="section-banner-title">{title}</h2>
+          {subtitle && <p className="section-banner-sub">{subtitle}</p>}
+        </div>
+        {actions && <div className="section-banner-actions">{actions}</div>}
       </div>
-      {actions && <div className="section-banner-actions">{actions}</div>}
+      {illustration && (
+        <div className={`banner-illus-frame ${isPhoto ? 'photo-mode' : ''}`}>
+          <img
+            src={illustration}
+            alt={illustrationAlt || title}
+            className={`banner-illustration ${isPhoto ? 'photo-cover' : ''}`}
+            loading="lazy"
+            decoding="async"
+            width="280"
+            height="156"
+          />
+        </div>
+      )}
     </section>
+  );
+}
+
+export function HowItWorksStrip({ label = 'How it works', steps = [], note = '' }) {
+  if (!steps.length) return null;
+  return (
+    <div className="how-strip" aria-label={label}>
+      <div className="how-strip-steps">
+        {steps.map((step, idx) => (
+          <div key={step} className="how-step">
+            <span className="how-num tabular">{idx + 1}</span>
+            <span className="how-text">{step}</span>
+          </div>
+        ))}
+      </div>
+      {note && <div className="how-note">{note}</div>}
+    </div>
   );
 }
 
