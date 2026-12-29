@@ -136,36 +136,33 @@ export const PACKAGE_PRESETS = {
   },
 };
 
-// Banner media configuration (real photos without watermarks):
-// Option A: Paste direct HTTPS photo URLs into BANNER_MEDIA_URLS below (e.g. from Pexels / Unsplash / Pixabay).
-// Option B: Save local files in public/banners/photos/<key>.jpg (or .webp) and flip USE_REAL_BANNER_PHOTOS = true.
-// Missing or failed photos automatically fall back to the built-in SVG banner (never shows a broken image).
-export const USE_REAL_BANNER_PHOTOS = false;
-export const BANNER_PHOTO_EXT = 'jpg'; // 'jpg' or 'webp'
+// Banner real-photo configuration (WebP assets saved in public/banners/photos/).
+// To add images for remaining slots (jobs, clinics, market, my-clinic), save the WebP/JPG in
+// public/banners/photos/ and put its path or https:// URL here. Empty slots render clean headers (no 404s).
+export const USE_REAL_BANNER_PHOTOS = true;
+export const BANNER_PHOTO_EXT = 'webp';
 
 export const BANNER_MEDIA_URLS = {
-  'hero-hub': '',
-  'cohorts': '',
+  'hero-hub': '/banners/photos/hero-hub.webp',
+  'cohorts': '/banners/photos/cohorts.webp',
   'jobs': '',
   'clinics': '',
-  'chair-rental': '',
-  'tools': '',
-  'learn': '',
+  'chair-rental': '/banners/photos/chair-rental.webp',
+  'tools': '/banners/photos/tools.webp',
+  'learn': '/banners/photos/learn.webp',
   'market': '',
   'my-clinic': '',
 };
 
-export function getBannerFallbackSrc(key) {
-  return `/banners/${key}.svg`;
+export function getBannerSrc(key) {
+  const val = String(BANNER_MEDIA_URLS[key] || '').trim();
+  if (!val) return '';
+  if (val.startsWith('/banners/')) return val;
+  return safeHttpUrl(val) || '';
 }
 
-export function getBannerSrc(key) {
-  const direct = safeHttpUrl(BANNER_MEDIA_URLS[key]);
-  if (direct) return direct;
-  if (USE_REAL_BANNER_PHOTOS) {
-    return `/banners/photos/${key}.${BANNER_PHOTO_EXT}`;
-  }
-  return getBannerFallbackSrc(key);
+export function hasBannerPhoto(key) {
+  return Boolean(getBannerSrc(key));
 }
 
 export const ROLE_LABELS = {

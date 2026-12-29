@@ -231,7 +231,7 @@ test('Same-named clinics remain strictly separate with branch disambiguation', (
 });
 
 import { isCohortListing } from '../src/utils/batchDates.js';
-import { BANNER_MEDIA_URLS, getBannerFallbackSrc, getBannerSrc } from '../src/config.js';
+import { BANNER_MEDIA_URLS, getBannerSrc, hasBannerPhoto } from '../src/config.js';
 import { DEFAULT_RENTAL_TERMS, EXAMPLE_CHAIR_RENTALS, formatRentalRate } from '../src/data/chairRentalData.js';
 
 test('Chair rental listings are never mistaken for expired cohort batches', () => {
@@ -242,11 +242,16 @@ test('Chair rental listings are never mistaken for expired cohort batches', () =
   assert.equal(formatRentalRate({ rate: 2200, billing_unit: 'half_day' }), '₹2,200/half-day');
   assert.ok(DEFAULT_RENTAL_TERMS.includes('informed consent'));
   assert.ok(EXAMPLE_CHAIR_RENTALS.every((r) => r.isDemo === true));
-  assert.equal(getBannerSrc('chair-rental'), '/banners/chair-rental.svg');
+  assert.equal(getBannerSrc('chair-rental'), '/banners/photos/chair-rental.webp');
 });
 
-test('Banner media helpers always provide safe SVG fallback', () => {
-  assert.equal(getBannerFallbackSrc('hero-hub'), '/banners/hero-hub.svg');
+test('Banner media helpers map populated WebP photos and leave empty slots clean', () => {
   assert.equal(typeof BANNER_MEDIA_URLS['chair-rental'], 'string');
-  assert.equal(getBannerSrc('cohorts'), '/banners/cohorts.svg');
+  assert.equal(getBannerSrc('hero-hub'), '/banners/photos/hero-hub.webp');
+  assert.equal(getBannerSrc('cohorts'), '/banners/photos/cohorts.webp');
+  assert.equal(getBannerSrc('tools'), '/banners/photos/tools.webp');
+  assert.equal(getBannerSrc('learn'), '/banners/photos/learn.webp');
+  assert.equal(hasBannerPhoto('hero-hub'), true);
+  assert.equal(getBannerSrc('market'), '');
+  assert.equal(hasBannerPhoto('market'), false);
 });

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { APP_CITY_TAG, APP_NAME, ROLE_LABELS, formatINR } from '../config';
+import { APP_CITY_TAG, APP_NAME, ROLE_LABELS, formatINR, getBannerSrc } from '../config';
 import { BannerMedia } from './UiPrimitives';
 import { CLINICAL_QUIZ_BANK } from '../data/contentData';
 import {
@@ -36,6 +36,9 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
   const [quickOverhead, setQuickOverhead] = useState(120000);
   const [quickChairs, setQuickChairs] = useState(2);
   const [quickPick, setQuickPick] = useState(null);
+  const [heroPhotoMissing, setHeroPhotoMissing] = useState(false);
+  const heroPhotoSrc = getBannerSrc('hero-hub');
+  const showHeroPhoto = Boolean(heroPhotoSrc && !heroPhotoMissing);
 
   const teaserQ = CLINICAL_QUIZ_BANK[0];
   const quickHours = Math.max(1, quickChairs * 25 * 4);
@@ -57,7 +60,7 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
 
   return (
     <div className="home-stack">
-      <section className="hero-banner hero-banner-wide">
+      <section className={`hero-banner ${showHeroPhoto ? 'hero-banner-wide' : 'hero-banner-clean'}`}>
         <div className="hero-copy hero-copy-top">
           <div className="hero-eyebrow">
             <IconSparkles size={14} />
@@ -87,140 +90,258 @@ export default function HomeView({ user, stats, onNavigate, onStartRoleSignup })
           </div>
         </div>
 
-        <div className="hero-media-frame">
-          <BannerMedia
-            bannerKey="hero-hub"
-            alt="Dental clinic operatory and workspace overview"
-            className="hero-media-img"
-            eager
-            width={680}
-            height={380}
-          />
-        </div>
-      </section>
-
-      <section className="hero-below-row">
-        <div className="panel-card hero-stats-panel">
-          <div className="preview-head">
-            <span className="preview-dot-label">
-              <span className="live-dot" /> Live Bengaluru Snapshot
-            </span>
-            <span className="preview-badge">Pilot Hub</span>
+        {showHeroPhoto ? (
+          <div className="hero-media-frame">
+            <BannerMedia
+              bannerKey="hero-hub"
+              src={heroPhotoSrc}
+              alt="Dental clinic operatory and workspace overview"
+              className="hero-media-img"
+              eager
+              width={680}
+              height={380}
+              onMissing={() => setHeroPhotoMissing(true)}
+            />
           </div>
-          <div className="preview-stat-grid hero-stat-grid-4">
-            <button className="preview-stat" onClick={() => onNavigate('cohorts')}>
-              <strong className="tabular">{stats.cohorts}</strong>
-              <span>Live Cohorts</span>
-            </button>
-            <button className="preview-stat" onClick={() => onNavigate('jobs')}>
-              <strong className="tabular">{stats.jobs}</strong>
-              <span>Open Jobs</span>
-            </button>
-            <button className="preview-stat" onClick={() => onNavigate('clinics')}>
-              <strong className="tabular">{stats.clinics}</strong>
-              <span>Opt-In Clinics</span>
-            </button>
-            <button className="preview-stat" onClick={() => onNavigate('learn', 'mentor')}>
-              <strong className="tabular">{stats.questions}</strong>
-              <span>Mentor Q&amp;As</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="panel-card hero-widget-panel">
-          <div className="widget-tabs" role="tablist">
-            <button className={widgetTab === 'pulse' ? 'active' : ''} onClick={() => setWidgetTab('pulse')}>
-              <span className="live-dot" /> Live Pulse
-            </button>
-            <button className={widgetTab === 'rate' ? 'active' : ''} onClick={() => setWidgetTab('rate')}>
-              My Chair Cost
-            </button>
-            <button className={widgetTab === 'quiz' ? 'active' : ''} onClick={() => setWidgetTab('quiz')}>
-              1-Q Quiz
-            </button>
-          </div>
-
-          {widgetTab === 'pulse' && (
-            <div className="widget-body">
-              <div className="preview-spotlight">
-                <div className="preview-spotlight-top">
-                  <span className="badge badge-teal">Pilot Pricing</span>
-                  <span className="preview-price">From {formatINR(1499)}</span>
-                </div>
-                <strong>2-Day Weekend Intensive · Max 4 Observers</strong>
-                <p>Rotary endo, Zirconia crown prep, scanner workflow, printable logbook &amp; co-signed certificate.</p>
-                <div className="widget-dual-links">
-                  <button className="preview-link-btn" onClick={() => onNavigate('cohorts')}>
-                    View cohorts &amp; logbook <IconArrowRight size={14} />
-                  </button>
-                  <button className="preview-link-btn sky" onClick={() => onNavigate('clinics', 'rental')}>
-                    Off-peak chair rental <IconArrowRight size={14} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {widgetTab === 'rate' && (
-            <div className="widget-body quick-calc-widget">
-              <div className="quick-rate-readout">
-                <span className="not-rent-badge">Your Clinic’s Own Cost (Not Chair Rent)</span>
-                <strong className="tabular">{formatINR(quickRate)}<span>/hr</span></strong>
-                <small className="muted">Min patient billing/hr to cover {formatINR(quickOverhead)} over {quickHours} hrs</small>
-              </div>
-              <label className="slider-field">
-                <span>Monthly Fixed Overhead: <strong>{formatINR(quickOverhead)}</strong></span>
-                <input type="range" min="40000" max="400000" step="10000" value={quickOverhead} onChange={(e) => setQuickOverhead(Number(e.target.value))} />
-              </label>
-              <label className="slider-field">
-                <span>Active Chairs: <strong>{quickChairs}</strong></span>
-                <input type="range" min="1" max="6" step="1" value={quickChairs} onChange={(e) => setQuickChairs(Number(e.target.value))} />
-              </label>
-              <div className="widget-dual-links">
-                <button className="preview-link-btn" onClick={() => onNavigate('tools', 'calc')}>
-                  Full fee calculator <IconArrowRight size={14} />
-                </button>
-                <button className="preview-link-btn sky" onClick={() => onNavigate('clinics', 'rental')}>
-                  Rent a chair instead <IconArrowRight size={14} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {widgetTab === 'quiz' && (
-            <div className="widget-body quick-quiz-widget">
-              <div className="badge-row">
-                <span className="badge badge-indigo">{teaserQ.topic}</span>
-                <span className="badge diff-easy">Teaser</span>
-              </div>
-              <strong className="teaser-q">{teaserQ.q}</strong>
-              <div className="teaser-opts">
-                {teaserQ.options.slice(0, 3).map((opt, idx) => {
-                  const answered = quickPick !== null;
-                  let cls = 'teaser-opt';
-                  if (answered) {
-                    if (idx === teaserQ.ans) cls += ' right';
-                    else if (idx === quickPick) cls += ' wrong';
-                  }
-                  return (
-                    <button key={opt} type="button" className={cls} onClick={() => setQuickPick(idx)}>
-                      {opt}
-                    </button>
-                  );
-                })}
-              </div>
-              {quickPick !== null && (
-                <p className="muted small" style={{ margin: 0 }}>
-                  {quickPick === teaserQ.ans ? 'Spot on!' : 'Good try — '} {teaserQ.exp}
-                </p>
-              )}
-              <button className="preview-link-btn" onClick={() => onNavigate('learn', 'quiz')}>
-                Take full Daily Quiz (30 Qs) <IconArrowRight size={14} />
+        ) : (
+          <div className="hero-widget-card-inline">
+            <div className="widget-tabs" role="tablist">
+              <button className={widgetTab === 'pulse' ? 'active' : ''} onClick={() => setWidgetTab('pulse')}>
+                <span className="live-dot" /> Live Pulse
+              </button>
+              <button className={widgetTab === 'rate' ? 'active' : ''} onClick={() => setWidgetTab('rate')}>
+                My Chair Cost
+              </button>
+              <button className={widgetTab === 'quiz' ? 'active' : ''} onClick={() => setWidgetTab('quiz')}>
+                1-Q Quiz
               </button>
             </div>
-          )}
-        </div>
+
+            {widgetTab === 'pulse' && (
+              <div className="widget-body">
+                <div className="preview-stat-grid">
+                  <button className="preview-stat" onClick={() => onNavigate('cohorts')}>
+                    <strong className="tabular">{stats.cohorts}</strong>
+                    <span>Live Cohorts</span>
+                  </button>
+                  <button className="preview-stat" onClick={() => onNavigate('jobs')}>
+                    <strong className="tabular">{stats.jobs}</strong>
+                    <span>Open Jobs</span>
+                  </button>
+                  <button className="preview-stat" onClick={() => onNavigate('clinics')}>
+                    <strong className="tabular">{stats.clinics}</strong>
+                    <span>Opt-In Clinics</span>
+                  </button>
+                  <button className="preview-stat" onClick={() => onNavigate('learn', 'mentor')}>
+                    <strong className="tabular">{stats.questions}</strong>
+                    <span>Mentor Q&amp;As</span>
+                  </button>
+                </div>
+                <div className="preview-spotlight">
+                  <div className="preview-spotlight-top">
+                    <span className="badge badge-teal">Pilot Pricing</span>
+                    <span className="preview-price">From {formatINR(1499)}</span>
+                  </div>
+                  <strong>2-Day Weekend Intensive · Max 4 Observers</strong>
+                  <p>Rotary endo, Zirconia crown prep, scanner workflow, printable logbook &amp; co-signed certificate.</p>
+                  <div className="widget-dual-links">
+                    <button className="preview-link-btn" onClick={() => onNavigate('cohorts')}>
+                      View cohorts <IconArrowRight size={14} />
+                    </button>
+                    <button className="preview-link-btn sky" onClick={() => onNavigate('clinics', 'rental')}>
+                      Off-peak chair rental <IconArrowRight size={14} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {widgetTab === 'rate' && (
+              <div className="widget-body quick-calc-widget">
+                <div className="quick-rate-readout">
+                  <span className="not-rent-badge">Your Clinic’s Own Cost (Not Chair Rent)</span>
+                  <strong className="tabular">{formatINR(quickRate)}<span>/hr</span></strong>
+                  <small className="muted">Min patient billing/hr to cover {formatINR(quickOverhead)} over {quickHours} hrs</small>
+                </div>
+                <label className="slider-field">
+                  <span>Monthly Fixed Overhead: <strong>{formatINR(quickOverhead)}</strong></span>
+                  <input type="range" min="40000" max="400000" step="10000" value={quickOverhead} onChange={(e) => setQuickOverhead(Number(e.target.value))} />
+                </label>
+                <label className="slider-field">
+                  <span>Active Chairs: <strong>{quickChairs}</strong></span>
+                  <input type="range" min="1" max="6" step="1" value={quickChairs} onChange={(e) => setQuickChairs(Number(e.target.value))} />
+                </label>
+                <div className="widget-dual-links">
+                  <button className="preview-link-btn" onClick={() => onNavigate('tools', 'calc')}>
+                    Full fee calculator <IconArrowRight size={14} />
+                  </button>
+                  <button className="preview-link-btn sky" onClick={() => onNavigate('clinics', 'rental')}>
+                    Rent a chair instead <IconArrowRight size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {widgetTab === 'quiz' && (
+              <div className="widget-body quick-quiz-widget">
+                <div className="badge-row">
+                  <span className="badge badge-indigo">{teaserQ.topic}</span>
+                  <span className="badge diff-easy">Teaser</span>
+                </div>
+                <strong className="teaser-q">{teaserQ.q}</strong>
+                <div className="teaser-opts">
+                  {teaserQ.options.slice(0, 3).map((opt, idx) => {
+                    const answered = quickPick !== null;
+                    let cls = 'teaser-opt';
+                    if (answered) {
+                      if (idx === teaserQ.ans) cls += ' right';
+                      else if (idx === quickPick) cls += ' wrong';
+                    }
+                    return (
+                      <button key={opt} type="button" className={cls} onClick={() => setQuickPick(idx)}>
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+                {quickPick !== null && (
+                  <p className="muted small" style={{ margin: 0 }}>
+                    {quickPick === teaserQ.ans ? 'Spot on!' : 'Good try — '} {teaserQ.exp}
+                  </p>
+                )}
+                <button className="preview-link-btn" onClick={() => onNavigate('learn', 'quiz')}>
+                  Take full Daily Quiz (30 Qs) <IconArrowRight size={14} />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </section>
+
+      {showHeroPhoto && (
+        <section className="hero-below-row">
+          <div className="panel-card hero-stats-panel">
+            <div className="preview-head">
+              <span className="preview-dot-label">
+                <span className="live-dot" /> Live Bengaluru Snapshot
+              </span>
+              <span className="preview-badge">Pilot Hub</span>
+            </div>
+            <div className="preview-stat-grid hero-stat-grid-4">
+              <button className="preview-stat" onClick={() => onNavigate('cohorts')}>
+                <strong className="tabular">{stats.cohorts}</strong>
+                <span>Live Cohorts</span>
+              </button>
+              <button className="preview-stat" onClick={() => onNavigate('jobs')}>
+                <strong className="tabular">{stats.jobs}</strong>
+                <span>Open Jobs</span>
+              </button>
+              <button className="preview-stat" onClick={() => onNavigate('clinics')}>
+                <strong className="tabular">{stats.clinics}</strong>
+                <span>Opt-In Clinics</span>
+              </button>
+              <button className="preview-stat" onClick={() => onNavigate('learn', 'mentor')}>
+                <strong className="tabular">{stats.questions}</strong>
+                <span>Mentor Q&amp;As</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="panel-card hero-widget-panel">
+            <div className="widget-tabs" role="tablist">
+              <button className={widgetTab === 'pulse' ? 'active' : ''} onClick={() => setWidgetTab('pulse')}>
+                <span className="live-dot" /> Live Pulse
+              </button>
+              <button className={widgetTab === 'rate' ? 'active' : ''} onClick={() => setWidgetTab('rate')}>
+                My Chair Cost
+              </button>
+              <button className={widgetTab === 'quiz' ? 'active' : ''} onClick={() => setWidgetTab('quiz')}>
+                1-Q Quiz
+              </button>
+            </div>
+
+            {widgetTab === 'pulse' && (
+              <div className="widget-body">
+                <div className="preview-spotlight">
+                  <div className="preview-spotlight-top">
+                    <span className="badge badge-teal">Pilot Pricing</span>
+                    <span className="preview-price">From {formatINR(1499)}</span>
+                  </div>
+                  <strong>2-Day Weekend Intensive · Max 4 Observers</strong>
+                  <p>Rotary endo, Zirconia crown prep, scanner workflow, printable logbook &amp; co-signed certificate.</p>
+                  <div className="widget-dual-links">
+                    <button className="preview-link-btn" onClick={() => onNavigate('cohorts')}>
+                      View cohorts &amp; logbook <IconArrowRight size={14} />
+                    </button>
+                    <button className="preview-link-btn sky" onClick={() => onNavigate('clinics', 'rental')}>
+                      Off-peak chair rental <IconArrowRight size={14} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {widgetTab === 'rate' && (
+              <div className="widget-body quick-calc-widget">
+                <div className="quick-rate-readout">
+                  <span className="not-rent-badge">Your Clinic’s Own Cost (Not Chair Rent)</span>
+                  <strong className="tabular">{formatINR(quickRate)}<span>/hr</span></strong>
+                  <small className="muted">Min patient billing/hr to cover {formatINR(quickOverhead)} over {quickHours} hrs</small>
+                </div>
+                <label className="slider-field">
+                  <span>Monthly Fixed Overhead: <strong>{formatINR(quickOverhead)}</strong></span>
+                  <input type="range" min="40000" max="400000" step="10000" value={quickOverhead} onChange={(e) => setQuickOverhead(Number(e.target.value))} />
+                </label>
+                <label className="slider-field">
+                  <span>Active Chairs: <strong>{quickChairs}</strong></span>
+                  <input type="range" min="1" max="6" step="1" value={quickChairs} onChange={(e) => setQuickChairs(Number(e.target.value))} />
+                </label>
+                <div className="widget-dual-links">
+                  <button className="preview-link-btn" onClick={() => onNavigate('tools', 'calc')}>
+                    Full fee calculator <IconArrowRight size={14} />
+                  </button>
+                  <button className="preview-link-btn sky" onClick={() => onNavigate('clinics', 'rental')}>
+                    Rent a chair instead <IconArrowRight size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {widgetTab === 'quiz' && (
+              <div className="widget-body quick-quiz-widget">
+                <div className="badge-row">
+                  <span className="badge badge-indigo">{teaserQ.topic}</span>
+                  <span className="badge diff-easy">Teaser</span>
+                </div>
+                <strong className="teaser-q">{teaserQ.q}</strong>
+                <div className="teaser-opts">
+                  {teaserQ.options.slice(0, 3).map((opt, idx) => {
+                    const answered = quickPick !== null;
+                    let cls = 'teaser-opt';
+                    if (answered) {
+                      if (idx === teaserQ.ans) cls += ' right';
+                      else if (idx === quickPick) cls += ' wrong';
+                    }
+                    return (
+                      <button key={opt} type="button" className={cls} onClick={() => setQuickPick(idx)}>
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+                {quickPick !== null && (
+                  <p className="muted small" style={{ margin: 0 }}>
+                    {quickPick === teaserQ.ans ? 'Spot on!' : 'Good try — '} {teaserQ.exp}
+                  </p>
+                )}
+                <button className="preview-link-btn" onClick={() => onNavigate('learn', 'quiz')}>
+                  Take full Daily Quiz (30 Qs) <IconArrowRight size={14} />
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {user ? (
         <section className="resume-strip">
