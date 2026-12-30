@@ -171,6 +171,7 @@ export default function App() {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(safe));
       } else {
         localStorage.removeItem(STORAGE_KEY);
+        if (hasSupabase && supabase) { supabase.auth.signOut().catch(() => {}); }
       }
     } catch {}
   }

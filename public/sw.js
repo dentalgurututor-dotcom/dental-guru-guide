@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mait-v3-15';
+const CACHE_NAME = 'mait-v3-16';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', (event) => {

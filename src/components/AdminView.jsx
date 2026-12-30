@@ -38,7 +38,9 @@ export default function AdminView({
   onClearCache,
   notify,
 }) {
-  const [unlocked, setUnlocked] = useState(false);
+  const isAuthAdmin = user?.role === 'admin';
+  useEffect(() => { if (isAuthAdmin) setUnlocked(true); }, [isAuthAdmin]);
+  const [unlocked, setUnlocked] = useState(() => user?.role === 'admin');
   const [pinInput, setPinInput] = useState('');
   const [subTab, setSubTab] = useState('bookings');
   const [revFilter, setRevFilter] = useState('all');
