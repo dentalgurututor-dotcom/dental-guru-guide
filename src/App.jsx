@@ -640,10 +640,7 @@ export default function App() {
       return;
     }
     setOtpBusy(true);
-    const { error } = await supabase.auth.signInWithOtp({
-  email: otpEmail.trim(),
-  options: { captchaToken },
-});
+    const { error } = await supabase.auth.signInWithOtp({ email: otpEmail.trim() });
     setOtpBusy(false);
     if (error) {
       notify(`OTP error: ${error.message}`, 'error');
@@ -736,10 +733,7 @@ export default function App() {
       return;
     }
 
-    const { error: otpErr } = await supabase.auth.signInWithOtp({
-  email: cleanEmail,
-  options: { captchaToken },
-});
+    const { error: otpErr } = await supabase.auth.signInWithOtp({ email: cleanEmail });
     setForgotBusy(false);
     if (otpErr) {
       notify(`Could not send OTP: ${otpErr.message}`, 'error');
@@ -1333,22 +1327,19 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 </div>
               </form>
             )}
+
             {authMode === 'forgot' && (
               <div className="form-stack">
                 {forgotStep === 'email' && (
                   <form onSubmit={handleForgotSendOtp} className="form-stack">
-  <p className="muted small">Enter the recovery email linked to your account. We will send a 6–8 digit ...</p>
-  <input type="email" placeholder="Registered Recovery Email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} required />
-  <TurnstileWidget
-    siteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY}
-    onVerify={setCaptchaToken}
-    onExpire={() => setCaptchaToken('')}
-  />
-  <button type="submit" className="btn-primary btn-block" disabled={forgotBusy}>
-    {forgotBusy ? 'Sending OTP...' : 'Send Recovery OTP'}
-  </button>
-</form>
+                    <p className="muted small">Enter the recovery email linked to your account. We will send a 6–8 digit OTP.</p>
+                    <input type="email" placeholder="Registered Recovery Email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} required />
+                    <button type="submit" className="btn-primary btn-block" disabled={forgotBusy}>
+                      {forgotBusy ? 'Sending OTP...' : 'Send Recovery OTP'}
+                    </button>
+                  </form>
                 )}
+
                 {forgotStep === 'otp' && (
                   <form onSubmit={handleForgotVerifyOtp} className="form-stack">
                     <p className="muted small">Enter the 6–8 digit code sent to <strong>{forgotEmail}</strong>.</p>
