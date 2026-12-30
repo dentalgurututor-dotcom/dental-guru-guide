@@ -58,9 +58,31 @@ import QuickJumpModal from './components/QuickJumpModal';
 import AreaAutocomplete from './components/AreaAutocomplete';
 
 const STORAGE_KEY = 'dental_guru_guide_session_v3';
+const SAMPLES_KEY = 'dgg_show_samples_v2';
+const THEME_KEY = 'dgg_theme_v1';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const publicCache = new TTLCache(30000, 20);
 const dbCircuit = new CircuitBreaker({ failureThreshold: 3, resetTimeoutMs: 20000 });
-const SAMPLES_KEY = 'dgg_show_samples_v2';
+
+function formatAuthError(error, context = 'Operation') {
+  const raw = String(error?.message || `${context} failed.`);
+  const low = raw.toLowerCase();
+
+  if (low.includes('email') && (low.includes('column') || low.includes('schema cache'))) {
+    return 'Run supabase_migration_v5_email_recovery.sql in Supabase first.';
+  }
+  if (low.includes('password_hash')) {
+    return 'Run supabase_migration_v4_fixes.sql in Supabase first.';
+  }
+  if (low.includes('email') && (low.includes('unique') || error?.code === '23505')) {
+    return 'This email is already linked to another account. Use Login or Forgot password.';
+  }
+  if (low.includes('unique') || error?.code === '23505') {
+    return 'This mobile number is already registered. Switch to Login.';
+  }
+  return `${context} error: ${raw}`;
+}
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -73,7 +95,10 @@ export default function App() {
   });
 
   const [tab, setTab] = useState(() => {
-    if (typeof window !== 'undefined' && (window.location.hash === '#admin' || window.location.search.includes('admin=1'))) {
+    if (
+      typeof window !== 'undefined' &&
+      (window.location.hash === '#admin' || window.location.search.includes('admin=1'))
+    ) {
       return 'admin';
     }
     return 'home';
@@ -101,7 +126,11 @@ export default function App() {
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
   const [theme, setTheme] = useState(() => {
-    try { return localStorage.getItem('dgg_theme_v1') || 'light'; } catch { return 'light'; }
+    try {
+      return localStorage.getItem(THEME_KEY) || 'light';
+    } catch {
+      return 'light';
+    }
   });
 
   const [listings, setListings] = useState([]);
@@ -171,9 +200,16 @@ export default function App() {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(safe));
       } else {
         localStorage.removeItem(STORAGE_KEY);
-        if (hasSupabase && supabase) { supabase.auth.signOut().catch(() => {}); }
+        if (isSupabaseConfigured && supabase) {
+          supabase.auth.signOut().catch(() => {});
+        }
       }
     } catch {}
+  }
+
+  function resetAuthFlows() {
+    setLegacyUserNeedingPw(null);
+    setLegacyUserNeedingEmail(null);
   }
 
   function toggleSamples() {
@@ -215,15 +251,16 @@ export default function App() {
         setShowQuickJump((open) => !open);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
     const onHash = () => {
       if (window.location.hash === '#admin') setTab('admin');
     };
-    window.addEventListener('hashchange', onHash);
     const onInstall = (e) => {
       e.preventDefault();
       setInstallPromptEvent(e);
     };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('hashchange', onHash);
     window.addEventListener('beforeinstallprompt', onInstall);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
@@ -234,7 +271,9 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    try { localStorage.setItem('dgg_theme_v1', theme); } catch {}
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch {}
   }, [theme]);
 
   useEffect(() => {
@@ -281,7 +320,9 @@ export default function App() {
   async function loadConsultants() {
     const res = await supabase
       .from('profiles')
-      .select('id, full_name, phone, area, pincode, specialty, is_verified, mobile_verified, bio, experience_years, availability_days, fee_note')
+      .select(
+        'id, full_name, phone, area, pincode, specialty, is_verified, mobile_verified, bio, experience_years, availability_days, fee_note'
+      )
       .eq('role', 'mds')
       .order('mobile_verified', { ascending: false })
       .order('is_verified', { ascending: false })
@@ -329,7 +370,9 @@ export default function App() {
           .order('created_at', { ascending: false }),
         supabase
           .from('clinics')
-          .select('id, clinic_name, branch_label, address, area, area_key, pincode, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees, created_at')
+          .select(
+            'id, clinic_name, branch_label, address, area, area_key, pincode, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees, created_at'
+          )
           .order('is_verified', { ascending: false })
           .order('created_at', { ascending: false }),
         supabase.rpc('get_listing_seat_counts'),
@@ -339,14 +382,15 @@ export default function App() {
       if (!listRes.error) setRentalReady(true);
       if (listRes.error) {
         if (isMissingColumnError(listRes.error, 'rental_meta')) setRentalReady(false);
-        if (
+        const missingNewListCols =
           isMissingColumnError(listRes.error, 'batch_start_date') ||
           isMissingColumnError(listRes.error, 'batch_end_date') ||
           isMissingColumnError(listRes.error, 'auto_hide_expired') ||
           isMissingColumnError(listRes.error, 'branch_label') ||
           isMissingColumnError(listRes.error, 'area_key') ||
-          isMissingColumnError(listRes.error, 'rental_meta')
-        ) {
+          isMissingColumnError(listRes.error, 'rental_meta');
+
+        if (missingNewListCols) {
           const fbList = await supabase
             .from('listings')
             .select(
@@ -360,12 +404,18 @@ export default function App() {
           throw listRes.error;
         }
       }
+
       let finalClinicData = clinicRes.data;
       if (clinicRes.error) {
-        if (isMissingColumnError(clinicRes.error, 'branch_label') || isMissingColumnError(clinicRes.error, 'area_key')) {
+        if (
+          isMissingColumnError(clinicRes.error, 'branch_label') ||
+          isMissingColumnError(clinicRes.error, 'area_key')
+        ) {
           const fbCl = await supabase
             .from('clinics')
-            .select('id, clinic_name, address, area, pincode, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees, created_at')
+            .select(
+              'id, clinic_name, address, area, pincode, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees, created_at'
+            )
             .order('is_verified', { ascending: false })
             .order('created_at', { ascending: false });
           if (fbCl.error) throw fbCl.error;
@@ -375,7 +425,7 @@ export default function App() {
         }
       }
 
-      let nextSeatMap = {};
+      const nextSeatMap = {};
       if (!countRes.error && Array.isArray(countRes.data)) {
         countRes.data.forEach((r) => {
           nextSeatMap[r.listing_id] = Number(r.taken_count || 0);
@@ -422,7 +472,9 @@ export default function App() {
   async function fetchMyRequests(candidateId) {
     const { data, error } = await supabase
       .from('bookings_applications')
-      .select('id, status, note, created_at, listings(id, title, listing_type, student_fee, schedule_dates, clinics(clinic_name, area, pincode))')
+      .select(
+        'id, status, note, created_at, listings(id, title, listing_type, student_fee, schedule_dates, clinics(clinic_name, area, pincode))'
+      )
       .eq('candidate_id', candidateId)
       .order('created_at', { ascending: false });
     if (!error && data) setMyRequests(data);
@@ -432,10 +484,7 @@ export default function App() {
     if (!window.confirm('Cancel this request?')) return;
     const prevReqs = myRequests;
     setMyRequests((list) => list.map((r) => (r.id === bookingId ? { ...r, status: 'cancelled' } : r)));
-    const { error } = await supabase
-      .from('bookings_applications')
-      .update({ status: 'cancelled' })
-      .eq('id', bookingId);
+    const { error } = await supabase.from('bookings_applications').update({ status: 'cancelled' }).eq('id', bookingId);
     if (error) {
       setMyRequests(prevReqs);
       notify(`Could not cancel: ${error.message}`, 'error');
@@ -450,9 +499,8 @@ export default function App() {
     saveUser(profile);
     setShowAuthModal(false);
     setPassword('');
-    setLegacyUserNeedingPw(null);
+    resetAuthFlows();
     setNewLegacyPw('');
-    setLegacyUserNeedingEmail(null);
     setLinkEmailInput('');
     setForgotStep('email');
     setForgotOtp('');
@@ -537,7 +585,7 @@ export default function App() {
       .select()
       .single();
     if (error) {
-      notify(`Could not set password: ${error.message}`, 'error');
+      notify(formatAuthError(error, 'Could not set password'), 'error');
       return;
     }
     notify('Password saved!');
@@ -561,7 +609,7 @@ export default function App() {
       return;
     }
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
       notify('Enter a valid recovery email address.', 'error');
       return;
     }
@@ -579,14 +627,15 @@ export default function App() {
       return;
     }
 
+    const resolvedArea = resolveCanonicalArea(area, pincode);
     const pwHash = await hashPassword(password);
     const payload = {
       full_name: fullName.trim(),
       phone: cleanPhone,
       email: cleanEmail,
       role,
-      area: resolveCanonicalArea(area, pincode).area,
-      area_key: resolveCanonicalArea(area, pincode).canonicalKey,
+      area: resolvedArea.area,
+      area_key: resolvedArea.canonicalKey,
       pincode: pincode.trim(),
       password_hash: pwHash,
       reg_number:
@@ -611,18 +660,7 @@ export default function App() {
       ({ data, error } = await supabase.from('profiles').insert([legacyProf]).select().single());
     }
     if (error) {
-      const msgLow = String(error.message).toLowerCase();
-      if (msgLow.includes('email') && (msgLow.includes('column') || msgLow.includes('schema cache'))) {
-        notify('Run supabase_migration_v5_email_recovery.sql in Supabase first.', 'error');
-      } else if (msgLow.includes('password_hash')) {
-        notify('Run supabase_migration_v4_fixes.sql in Supabase first.', 'error');
-      } else if (msgLow.includes('email') && (msgLow.includes('unique') || error.code === '23505')) {
-        notify('This email is already linked to another account. Use Login or Forgot password.', 'error');
-      } else if (msgLow.includes('unique') || error.code === '23505') {
-        notify('This mobile number is already registered. Switch to Login.', 'error');
-      } else {
-        notify(`Signup error: ${error.message}`, 'error');
-      }
+      notify(formatAuthError(error, 'Signup'), 'error');
       return;
     }
 
@@ -673,7 +711,7 @@ export default function App() {
   async function handleSaveLegacyEmail(e) {
     e.preventDefault();
     const cleanEmail = linkEmailInput.trim().toLowerCase();
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
       notify('Enter a valid email address.', 'error');
       return;
     }
@@ -684,14 +722,7 @@ export default function App() {
       .select()
       .single();
     if (error) {
-      const msgLow = String(error.message).toLowerCase();
-      if (msgLow.includes('email') && (msgLow.includes('column') || msgLow.includes('schema cache'))) {
-        notify('Run supabase_migration_v5_email_recovery.sql in Supabase first.', 'error');
-      } else if (error.code === '23505' || msgLow.includes('unique')) {
-        notify('This email is already linked to another account.', 'error');
-      } else {
-        notify(`Could not save email: ${error.message}`, 'error');
-      }
+      notify(formatAuthError(error, 'Could not save email'), 'error');
       return;
     }
     notify('Recovery email saved!');
@@ -701,7 +732,7 @@ export default function App() {
   async function handleForgotSendOtp(e) {
     e.preventDefault();
     const cleanEmail = forgotEmail.trim().toLowerCase();
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
       notify('Enter a valid recovery email address.', 'error');
       return;
     }
@@ -719,12 +750,7 @@ export default function App() {
 
     if (lookupErr) {
       setForgotBusy(false);
-      const msgLow = String(lookupErr.message).toLowerCase();
-      if (msgLow.includes('email') && (msgLow.includes('column') || msgLow.includes('schema cache'))) {
-        notify('Run supabase_migration_v5_email_recovery.sql in Supabase first.', 'error');
-      } else {
-        notify(`Lookup error: ${lookupErr.message}`, 'error');
-      }
+      notify(formatAuthError(lookupErr, 'Lookup'), 'error');
       return;
     }
     if (!prof) {
@@ -784,7 +810,7 @@ export default function App() {
       .single();
     setForgotBusy(false);
     if (error) {
-      notify(`Could not update password: ${error.message}`, 'error');
+      notify(formatAuthError(error, 'Could not update password'), 'error');
       return;
     }
     notify('Password reset! Logged in.');
@@ -797,8 +823,7 @@ export default function App() {
     setForgotOtp('');
     setForgotNewPw('');
     setForgotProfile(null);
-    setLegacyUserNeedingPw(null);
-    setLegacyUserNeedingEmail(null);
+    resetAuthFlows();
   }
 
   function openRoleSignup(selectedRole) {
@@ -816,8 +841,16 @@ export default function App() {
       setShowAuthModal(true);
       return;
     }
-    if (item.listing_type === 'chair_rental') { navigate('clinics', 'rental'); return; }
-    if (user.role === 'student_intern' && (item.listing_type === 'job_associate' || item.listing_type === 'job_visiting_mds' || item.listing_type === 'mentorship')) {
+    if (item.listing_type === 'chair_rental') {
+      navigate('clinics', 'rental');
+      return;
+    }
+    if (
+      user.role === 'student_intern' &&
+      (item.listing_type === 'job_associate' ||
+        item.listing_type === 'job_visiting_mds' ||
+        item.listing_type === 'mentorship')
+    ) {
       notify('Unregistered interns/students can only reserve Observership cohorts or assistant openings.', 'error');
       return;
     }
@@ -964,7 +997,12 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
               <span className="hide-xs kbd-hint">Ctrl K</span>
             </button>
           )}
-          <button className="btn-ghost btn-sm icon-only-btn" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} title={theme === 'dark' ? 'Light Mode' : 'Dark Mode'} aria-label="Toggle theme">
+          <button
+            className="btn-ghost btn-sm icon-only-btn"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            title={theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+            aria-label="Toggle theme"
+          >
             {theme === 'dark' ? <IconSun size={15} /> : <IconMoon size={15} />}
           </button>
           <button className="btn-ghost btn-sm" onClick={handleInstallApp} title="Install App">
@@ -991,8 +1029,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 className="btn-ghost btn-sm"
                 onClick={() => {
                   setAuthMode('login');
-                  setLegacyUserNeedingPw(null);
-                  setLegacyUserNeedingEmail(null);
+                  resetAuthFlows();
                   setShowAuthModal(true);
                 }}
               >
@@ -1002,8 +1039,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 className="btn-primary btn-sm"
                 onClick={() => {
                   setAuthMode('register');
-                  setLegacyUserNeedingPw(null);
-                  setLegacyUserNeedingEmail(null);
+                  resetAuthFlows();
                   setShowAuthModal(true);
                 }}
               >
@@ -1018,7 +1054,16 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         {circuitBanner && (
           <div className="banner banner-warn banner-flex no-print">
             <span>{circuitBanner}</span>
-            <button className="btn-link" onClick={() => { dbCircuit.reset(); setCircuitBanner(null); loadPublicData(true); }}>Retry now</button>
+            <button
+              className="btn-link"
+              onClick={() => {
+                dbCircuit.reset();
+                setCircuitBanner(null);
+                loadPublicData(true);
+              }}
+            >
+              Retry now
+            </button>
           </div>
         )}
         {dbError && (
@@ -1028,185 +1073,213 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         )}
 
         <div key={tab} className="page-transition">
-        {tab === 'admin' ? (
-          <AdminView
-            v2Ready={v2Ready}
-            monetizationReady={monetizationReady}
-            showSamples={showSamples}
-            onToggleSamples={toggleSamples}
-            onPublicRefresh={() => { publicCache.invalidate('public_snapshot'); return loadPublicData(true); }}
-            circuitStatus={dbCircuit.getStatus()}
-            cacheSize={publicCache.size()}
-            onResetCircuit={() => { dbCircuit.reset(); setCircuitBanner(null); }}
-            onClearCache={() => publicCache.invalidate()}
-            notify={notify}
-          />
-        ) : !user || tab === 'home' ? (
-          <HomeView
-            user={user}
-            stats={stats}
-            onNavigate={navigate}
-            onStartRoleSignup={openRoleSignup}
-            onOpenInstall={handleInstallApp}
-            canInstall={true}
-          />
-        ) : (
-          <>
-            {tab === 'cohorts' && (
-              <CohortsView
-                user={user}
-                listings={listings}
-                seatCounts={seatCounts}
-                loading={loading}
-                showSamples={showSamples}
-                onToggleSamples={toggleSamples}
-                geoQuery={geoQuery}
-                onGeoQuery={setGeoQuery}
-                clinicFilter={clinicFilter}
-                onClearClinicFilter={() => setClinicFilter(null)}
-                onRefresh={() => loadPublicData(true)}
-                onApply={startApplyFlow}
-                onHostCohort={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
-              />
-            )}
+          {tab === 'admin' ? (
+            <AdminView
+              v2Ready={v2Ready}
+              monetizationReady={monetizationReady}
+              showSamples={showSamples}
+              onToggleSamples={toggleSamples}
+              onPublicRefresh={() => {
+                publicCache.invalidate('public_snapshot');
+                return loadPublicData(true);
+              }}
+              circuitStatus={dbCircuit.getStatus()}
+              cacheSize={publicCache.size()}
+              onResetCircuit={() => {
+                dbCircuit.reset();
+                setCircuitBanner(null);
+              }}
+              onClearCache={() => publicCache.invalidate()}
+              notify={notify}
+            />
+          ) : !user || tab === 'home' ? (
+            <HomeView
+              user={user}
+              stats={stats}
+              onNavigate={navigate}
+              onStartRoleSignup={openRoleSignup}
+              onOpenInstall={handleInstallApp}
+              canInstall={true}
+            />
+          ) : (
+            <>
+              {tab === 'cohorts' && (
+                <CohortsView
+                  user={user}
+                  listings={listings}
+                  seatCounts={seatCounts}
+                  loading={loading}
+                  showSamples={showSamples}
+                  onToggleSamples={toggleSamples}
+                  geoQuery={geoQuery}
+                  onGeoQuery={setGeoQuery}
+                  clinicFilter={clinicFilter}
+                  onClearClinicFilter={() => setClinicFilter(null)}
+                  onRefresh={() => loadPublicData(true)}
+                  onApply={startApplyFlow}
+                  onHostCohort={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+                />
+              )}
 
-            {tab === 'jobs' && (
-              <JobsView
-                user={user}
-                listings={listings}
-                consultants={consultants}
-                loading={loading}
-                showSamples={showSamples}
-                onToggleSamples={toggleSamples}
-                geoQuery={geoQuery}
-                onGeoQuery={setGeoQuery}
-                clinicFilter={clinicFilter}
-                onClearClinicFilter={() => setClinicFilter(null)}
-                onRefresh={() => loadPublicData(true)}
-                onApply={startApplyFlow}
-                onJoinAsMds={() => openRoleSignup('mds')}
-                monetizationReady={monetizationReady}
-                onPostJob={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
-                notify={notify}
-              />
-            )}
+              {tab === 'jobs' && (
+                <JobsView
+                  user={user}
+                  listings={listings}
+                  consultants={consultants}
+                  loading={loading}
+                  showSamples={showSamples}
+                  onToggleSamples={toggleSamples}
+                  geoQuery={geoQuery}
+                  onGeoQuery={setGeoQuery}
+                  clinicFilter={clinicFilter}
+                  onClearClinicFilter={() => setClinicFilter(null)}
+                  onRefresh={() => loadPublicData(true)}
+                  onApply={startApplyFlow}
+                  onJoinAsMds={() => openRoleSignup('mds')}
+                  monetizationReady={monetizationReady}
+                  onPostJob={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+                  notify={notify}
+                />
+              )}
 
-            {tab === 'clinics' && (
-              <ClinicsView
-                user={user}
-                initialSubTab={clinicsSubTab}
-                rentalReady={rentalReady}
-                clinics={clinics}
-                listings={listings}
-                loading={loading}
-                showSamples={showSamples}
-                onToggleSamples={toggleSamples}
-                geoQuery={geoQuery}
-                onGeoQuery={setGeoQuery}
-                onRefresh={() => loadPublicData(true)}
-                onJumpToSlots={(clinicObj) => {
-                  setClinicFilter({
-                    id: clinicObj.id,
-                    label: formatClinicDisplayLabel(clinicObj),
-                  });
-                  setGeoQuery('');
-                  navigate('cohorts', 'keep_clinic');
-                }}
-                onAddClinic={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
-                onHostRental={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
-                notify={notify}
-              />
-            )}
+              {tab === 'clinics' && (
+                <ClinicsView
+                  user={user}
+                  initialSubTab={clinicsSubTab}
+                  rentalReady={rentalReady}
+                  clinics={clinics}
+                  listings={listings}
+                  loading={loading}
+                  showSamples={showSamples}
+                  onToggleSamples={toggleSamples}
+                  geoQuery={geoQuery}
+                  onGeoQuery={setGeoQuery}
+                  onRefresh={() => loadPublicData(true)}
+                  onJumpToSlots={(clinicObj) => {
+                    setClinicFilter({
+                      id: clinicObj.id,
+                      label: formatClinicDisplayLabel(clinicObj),
+                    });
+                    setGeoQuery('');
+                    navigate('cohorts', 'keep_clinic');
+                  }}
+                  onAddClinic={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+                  onHostRental={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+                  notify={notify}
+                />
+              )}
 
-            {tab === 'tools' && (
-              <ToolsView user={user} initialSubTab={toolsSubTab} v2Ready={v2Ready} monetizationReady={monetizationReady} onOpenChairRental={() => navigate('clinics', 'rental')} notify={notify} />
-            )}
+              {tab === 'tools' && (
+                <ToolsView
+                  user={user}
+                  initialSubTab={toolsSubTab}
+                  v2Ready={v2Ready}
+                  monetizationReady={monetizationReady}
+                  onOpenChairRental={() => navigate('clinics', 'rental')}
+                  notify={notify}
+                />
+              )}
 
-            {tab === 'learn' && (
-              <LearnView
-                user={user}
-                initialSubTab={learnSubTab}
-                mentorQuestions={mentorQuestions}
-                loading={loading}
-                v2Ready={v2Ready}
-                monetizationReady={monetizationReady}
-                showSamples={showSamples}
-                onToggleSamples={toggleSamples}
-                onRefreshMentor={loadV2Data}
-                notify={notify}
-              />
-            )}
+              {tab === 'learn' && (
+                <LearnView
+                  user={user}
+                  initialSubTab={learnSubTab}
+                  mentorQuestions={mentorQuestions}
+                  loading={loading}
+                  v2Ready={v2Ready}
+                  monetizationReady={monetizationReady}
+                  showSamples={showSamples}
+                  onToggleSamples={toggleSamples}
+                  onRefreshMentor={loadV2Data}
+                  notify={notify}
+                />
+              )}
 
-            {tab === 'market' && (
-              <MarketView
-                user={user}
-                items={marketItems}
-                loading={loading}
-                v2Ready={v2Ready}
-                monetizationReady={monetizationReady}
-                showSamples={showSamples}
-                onToggleSamples={toggleSamples}
-                onRefresh={loadV2Data}
-                notify={notify}
-              />
-            )}
+              {tab === 'market' && (
+                <MarketView
+                  user={user}
+                  items={marketItems}
+                  loading={loading}
+                  v2Ready={v2Ready}
+                  monetizationReady={monetizationReady}
+                  showSamples={showSamples}
+                  onToggleSamples={toggleSamples}
+                  onRefresh={loadV2Data}
+                  notify={notify}
+                />
+              )}
 
-            {tab === 'my_clinic' && user.role === 'clinic' && (
-              <MyClinicView
-                user={user}
-                myClinic={myClinic}
-                seatCounts={seatCounts}
-                monetizationReady={monetizationReady}
-                rentalReady={rentalReady}
-                onClinicSaved={(data) => {
-                  setMyClinic(data);
-                  publicCache.invalidate('public_snapshot'); loadPublicData(true);
-                }}
-                onListingCreated={async (destTab) => {
-                  publicCache.invalidate('public_snapshot'); await loadPublicData(true);
-                  if (destTab === 'clinics_rental') navigate('clinics', 'rental'); else navigate(destTab);
-                }}
-                notify={notify}
-              />
-            )}
+              {tab === 'my_clinic' && user.role === 'clinic' && (
+                <MyClinicView
+                  user={user}
+                  myClinic={myClinic}
+                  seatCounts={seatCounts}
+                  monetizationReady={monetizationReady}
+                  rentalReady={rentalReady}
+                  onClinicSaved={(data) => {
+                    setMyClinic(data);
+                    publicCache.invalidate('public_snapshot');
+                    loadPublicData(true);
+                  }}
+                  onListingCreated={async (destTab) => {
+                    publicCache.invalidate('public_snapshot');
+                    await loadPublicData(true);
+                    if (destTab === 'clinics_rental') navigate('clinics', 'rental');
+                    else navigate(destTab);
+                  }}
+                  notify={notify}
+                />
+              )}
 
-            {tab === 'requests' && (
-              <section className="panel-card">
-                <h2>My Requests &amp; Applications</h2>
-                <p className="muted small" style={{ marginTop: 4 }}>
-                  Cohort seats are reserved only after UPI payment approval. You can cancel pending or approved requests below.
-                </p>
-                {myRequests.length === 0 ? (
-                  <p className="muted" style={{ marginTop: 12 }}>No cohort seats or jobs requested yet.</p>
-                ) : (
-                  <div className="table-wrap" style={{ marginTop: 12 }}>
-                    <table>
-                      <thead><tr><th>Opportunity</th><th>Clinic</th><th>Fee</th><th>Status</th><th>Note</th><th></th></tr></thead>
-                      <tbody>
-                        {myRequests.map((r) => (
-                          <tr key={r.id}>
-                            <td><strong>{r.listings?.title}</strong><div className="muted small">{r.listings?.schedule_dates || 'Schedule TBA'}</div></td>
-                            <td>{r.listings?.clinics?.clinic_name} ({r.listings?.clinics?.area})</td>
-                            <td>{r.listings?.student_fee > 0 ? formatINR(r.listings.student_fee) : 'Free'}</td>
-                            <td><span className={`status-pill status-${r.status}`}>{r.status}</span></td>
-                            <td className="muted small">{r.note || '—'}</td>
-                            <td>
-                              {['pending', 'approved'].includes(r.status) && (
-                                <button className="btn-pending" onClick={() => cancelBookingRequest(r.id)}>
-                                  Cancel
-                                </button>
-                              )}
-                            </td>
+              {tab === 'requests' && (
+                <section className="panel-card">
+                  <h2>My Requests &amp; Applications</h2>
+                  <p className="muted small" style={{ marginTop: 4 }}>
+                    Cohort seats are reserved only after UPI payment approval. You can cancel pending or approved requests below.
+                  </p>
+                  {myRequests.length === 0 ? (
+                    <p className="muted" style={{ marginTop: 12 }}>No cohort seats or jobs requested yet.</p>
+                  ) : (
+                    <div className="table-wrap" style={{ marginTop: 12 }}>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Opportunity</th>
+                            <th>Clinic</th>
+                            <th>Fee</th>
+                            <th>Status</th>
+                            <th>Note</th>
+                            <th></th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            )}
-          </>
-        )}
+                        </thead>
+                        <tbody>
+                          {myRequests.map((r) => (
+                            <tr key={r.id}>
+                              <td>
+                                <strong>{r.listings?.title}</strong>
+                                <div className="muted small">{r.listings?.schedule_dates || 'Schedule TBA'}</div>
+                              </td>
+                              <td>{r.listings?.clinics?.clinic_name} ({r.listings?.clinics?.area})</td>
+                              <td>{r.listings?.student_fee > 0 ? formatINR(r.listings.student_fee) : 'Free'}</td>
+                              <td><span className={`status-pill status-${r.status}`}>{r.status}</span></td>
+                              <td className="muted small">{r.note || '—'}</td>
+                              <td>
+                                {['pending', 'approved'].includes(r.status) && (
+                                  <button className="btn-pending" onClick={() => cancelBookingRequest(r.id)}>
+                                    Cancel
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              )}
+            </>
+          )}
         </div>
       </main>
 
@@ -1214,7 +1287,9 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         <div className="footer-inner">
           <div>
             <strong>{APP_NAME}</strong> · Independent Bengaluru Dental Hub
-            <p className="muted small">Facilitator platform only. Registered clinicians remain responsible for patient care and consent.</p>
+            <p className="muted small">
+              Facilitator platform only. Registered clinicians remain responsible for patient care and consent.
+            </p>
           </div>
           <div className="footer-links">
             <button onClick={handleInstallApp}>Install App</button>
@@ -1290,14 +1365,22 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         <div className="modal-backdrop" onClick={() => setShowAuthModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <h2>{authMode === 'login' ? 'Login' : authMode === 'forgot' ? 'Reset Password' : authMode === 'email_otp' ? 'Email OTP' : `Join ${APP_NAME}`}</h2>
+              <h2>
+                {authMode === 'login'
+                  ? 'Login'
+                  : authMode === 'forgot'
+                    ? 'Reset Password'
+                    : authMode === 'email_otp'
+                      ? 'Email OTP'
+                      : `Join ${APP_NAME}`}
+              </h2>
               <button className="icon-close" onClick={() => setShowAuthModal(false)}><IconX size={18} /></button>
             </div>
 
             <div className="subtabs" style={{ marginBottom: 12 }}>
-              <button className={authMode === 'register' ? 'active' : ''} onClick={() => { setAuthMode('register'); setLegacyUserNeedingPw(null); setLegacyUserNeedingEmail(null); }}>Sign Up</button>
-              <button className={authMode === 'login' || authMode === 'forgot' ? 'active' : ''} onClick={() => { setAuthMode('login'); setLegacyUserNeedingPw(null); setLegacyUserNeedingEmail(null); }}>Login</button>
-              <button className={authMode === 'email_otp' ? 'active' : ''} onClick={() => { setAuthMode('email_otp'); setLegacyUserNeedingPw(null); setLegacyUserNeedingEmail(null); }}>Email OTP</button>
+              <button className={authMode === 'register' ? 'active' : ''} onClick={() => { setAuthMode('register'); resetAuthFlows(); }}>Sign Up</button>
+              <button className={authMode === 'login' || authMode === 'forgot' ? 'active' : ''} onClick={() => { setAuthMode('login'); resetAuthFlows(); }}>Login</button>
+              <button className={authMode === 'email_otp' ? 'active' : ''} onClick={() => { setAuthMode('email_otp'); resetAuthFlows(); }}>Email OTP</button>
             </div>
 
             {authMode === 'login' && !legacyUserNeedingPw && !legacyUserNeedingEmail && (
