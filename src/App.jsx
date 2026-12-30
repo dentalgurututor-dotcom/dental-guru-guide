@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { sendRegistrationOtp, verifyRegistrationOtp } from './api/auth.api';
 import {
   APP_CITY_TAG,
   APP_NAME,
@@ -164,6 +165,12 @@ export default function App() {
   const [bio, setBio] = useState('');
   const [agreedDisclaimer, setAgreedDisclaimer] = useState(false);
 
+  // Registration Email OTP state
+  const [regStep, setRegStep] = useState('form'); // 'form' | 'otp'
+  const [regOtp, setRegOtp] = useState('');
+  const [regBusy, setRegBusy] = useState(false);
+  const [pendingProfilePayload, setPendingProfilePayload] = useState(null);
+
   const [otpEmail, setOtpEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -210,6 +217,9 @@ export default function App() {
   function resetAuthFlows() {
     setLegacyUserNeedingPw(null);
     setLegacyUserNeedingEmail(null);
+    setRegStep('form');
+    setRegOtp('');
+    setPendingProfilePayload(null);
   }
 
   function toggleSamples() {
@@ -654,17 +664,55 @@ export default function App() {
       payload.bio = bio.trim() || null;
     }
 
-    let { data, error } = await supabase.from('profiles').insert([payload]).select().single();
+    setRegBusy(true);
+    const { error: otpErr } = await sendRegistrationOtp(cleanEmail);
+    setRegBusy(false);
+    if (otpErr) {
+      notify(`Could not send OTP: ${otpErr.message}`, 'error');
+      return;
+    }
+
+    setPendingProfilePayload(payload);
+    setRegOtp('');
+    setRegStep('otp');
+    notify('Verification OTP sent to your email. Enter it to finish signup.');
+  }
+
+  async function handleVerifyRegisterOtp(e) {
+    e.preventDefault();
+    if (!pendingProfilePayload) {
+      setRegStep('form');
+      return;
+    }
+    const token = regOtp.trim().replace(/\D/g, '');
+    if (token.length < 6 || token.length > 8) {
+      notify('Enter the 6 to 8 digit OTP code from your email.', 'error');
+      return;
+    }
+
+    setRegBusy(true);
+    const { error: verifyErr } = await verifyRegistrationOtp(pendingProfilePayload.email, token);
+    if (verifyErr) {
+      setRegBusy(false);
+      notify(`Invalid or expired OTP: ${verifyErr.message}`, 'error');
+      return;
+    }
+
+    let { data, error } = await supabase.from('profiles').insert([pendingProfilePayload]).select().single();
     if (error && isMissingColumnError(error, 'area_key')) {
-      const { area_key, ...legacyProf } = payload;
+      const { area_key, ...legacyProf } = pendingProfilePayload;
       ({ data, error } = await supabase.from('profiles').insert([legacyProf]).select().single());
     }
+    setRegBusy(false);
     if (error) {
       notify(formatAuthError(error, 'Signup'), 'error');
       return;
     }
 
-    notify(role === 'mds' ? 'Profile created! Mobile verification usually takes a few hours.' : 'Profile created!');
+    setRegStep('form');
+    setRegOtp('');
+    setPendingProfilePayload(null);
+    notify('Email verified & profile created!');
     loadConsultants();
     finishAuthRedirect(data);
   }
@@ -829,7 +877,7 @@ export default function App() {
   function openRoleSignup(selectedRole) {
     setRole(selectedRole);
     setAuthMode('register');
-    setLegacyUserNeedingPw(null);
+    resetAuthFlows();
     setShowAuthModal(true);
   }
 
@@ -1507,7 +1555,31 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
               </form>
             )}
 
-            {authMode === 'register' && (
+            {authMode === 'register' && regStep === 'otp' && (
+              <form onSubmit={handleVerifyRegisterOtp} className="form-stack">
+                <p className="muted small">
+                  Enter the 6–8 digit code sent to <strong>{pendingProfilePayload?.email}</strong> to verify your email and create your profile.
+                </p>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  minLength={6}
+                  maxLength={8}
+                  placeholder="6–8 digit OTP code"
+                  value={regOtp}
+                  onChange={(e) => setRegOtp(e.target.value)}
+                  required
+                />
+                <button type="submit" className="btn-primary btn-block" disabled={regBusy}>
+                  {regBusy ? 'Verifying...' : 'Verify OTP & Create Profile'}
+                </button>
+                <button type="button" className="btn-link" onClick={() => { setRegStep('form'); setRegOtp(''); }}>
+                  Back to form
+                </button>
+              </form>
+            )}
+
+            {authMode === 'register' && regStep === 'form' && (
               <form onSubmit={handleRegister} className="form-stack">
                 <input placeholder="Full Name (e.g. Dr. Aditi Rao)" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
                 <input type="tel" placeholder="10-digit WhatsApp Mobile Number" value={phone} onChange={(e) => setPhone(e.target.value)} required />
@@ -1558,7 +1630,9 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                     I understand {APP_NAME} is a facilitator only. Unregistered students/interns may observe and assist on models only — no diagnosis, prescriptions, or live-patient procedures.
                   </span>
                 </label>
-                <button type="submit" className="btn-primary btn-block">Create Free Profile</button>
+                <button type="submit" className="btn-primary btn-block" disabled={regBusy}>
+                  {regBusy ? 'Sending OTP...' : 'Send Email OTP & Continue'}
+                </button>
               </form>
             )}
           </div>
