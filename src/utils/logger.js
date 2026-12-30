@@ -15,7 +15,7 @@ function randomHex(bytes) {
   if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
     globalThis.crypto.getRandomValues(arr);
   } else {
-    for (let i = 0; i < bytes; i++) arr[i] = Math.floor(Math.random() * 256);
+    throw new Error('Secure random generator unavailable');
   }
   return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
 }

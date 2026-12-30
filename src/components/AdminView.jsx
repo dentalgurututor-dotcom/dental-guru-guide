@@ -10,6 +10,7 @@ import { buildDuplicateClinicNames, resolveCanonicalArea } from '../utils/locati
 import { supabase } from '../supabaseClient';
 import {
   ADMIN_PIN,
+  timingSafeEqualStr,
   APP_NAME,
   REQUEST_TYPE_LABELS,
   ROLE_LABELS,
@@ -344,7 +345,7 @@ export default function AdminView({
               notify(`Too many PIN attempts. Wait ${rl.retryAfterSec}s.`, 'error');
               return;
             }
-            if (pinInput === ADMIN_PIN) {
+            if (timingSafeEqualStr(pinInput, ADMIN_PIN)) {
               setUnlocked(true);
               logEvent('info', 'admin.unlocked');
               fetchAll();

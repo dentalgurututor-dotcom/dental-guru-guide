@@ -231,7 +231,7 @@ test('Same-named clinics remain strictly separate with branch disambiguation', (
 });
 
 import { isCohortListing } from '../src/utils/batchDates.js';
-import { BANNER_MEDIA_URLS, getBannerSrc, hasBannerPhoto } from '../src/config.js';
+import { BANNER_MEDIA_URLS, getBannerSrc, hasBannerPhoto, normalizeIdentity, timingSafeEqualStr } from '../src/config.js';
 import { DEFAULT_RENTAL_TERMS, EXAMPLE_CHAIR_RENTALS, formatRentalRate } from '../src/data/chairRentalData.js';
 
 test('Chair rental listings are never mistaken for expired cohort batches', () => {
@@ -254,4 +254,12 @@ test('Banner media helpers map populated WebP photos and leave empty slots clean
   assert.equal(hasBannerPhoto('hero-hub'), true);
   assert.equal(getBannerSrc('market'), '');
   assert.equal(hasBannerPhoto('market'), false);
+});
+
+test('Security hardening: timingSafeEqualStr and normalizeIdentity', () => {
+  assert.equal(timingSafeEqualStr('abc123', 'abc123'), true);
+  assert.equal(timingSafeEqualStr('abc123', 'abc124'), false);
+  assert.equal(timingSafeEqualStr('abc', 'abcd'), false);
+  assert.equal(normalizeIdentity('  Doctor@Example.COM '), 'doctor@example.com');
+  assert.equal(normalizeIdentity('Cafe\u0301', { lowercase: false }), 'Café');
 });

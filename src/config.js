@@ -326,7 +326,7 @@ function hexToBytes(hex) {
   return bytes;
 }
 
-function timingSafeEqualStr(a, b) {
+export function timingSafeEqualStr(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -381,4 +381,16 @@ export async function verifyPassword(password, storedHash) {
   const data = new TextEncoder().encode(`${salt}:${password}`);
   const digest = await crypto.subtle.digest('SHA-256', data);
   return timingSafeEqualStr(bytesToHex(digest), expected);
+}
+
+// Unicode normalization helper (prevents homograph/duplicate emails & usernames).
+export function normalizeIdentity(value, { lowercase = true, maxLen = 160 } = {}) {
+  const raw = String(value ?? '').trim().slice(0, maxLen);
+  if (!raw) return '';
+  const once = raw.normalize('NFC');
+  const twice = once.normalize('NFC');
+  if (once !== twice) {
+    throw new Error('Invalid Unicode characters in input.');
+  }
+  return lowercase ? once.toLowerCase() : once;
 }

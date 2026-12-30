@@ -131,7 +131,12 @@ export function createIdempotencyKey() {
   if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
   }
-  return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+    const b = new Uint8Array(8);
+    globalThis.crypto.getRandomValues(b);
+    return `idem_${Date.now()}_${Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')}`;
+  }
+  throw new Error('Secure random generator unavailable');
 }
 
 export async function fetchWithTimeout(input, init = {}, timeoutMs = 10000) {

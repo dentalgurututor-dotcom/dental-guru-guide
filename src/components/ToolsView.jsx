@@ -73,7 +73,15 @@ function getDeviceKey() {
   try {
     let k = localStorage.getItem(DEVICE_KEY_STORAGE);
     if (!k) {
-      k = `dev_${Math.random().toString(36).slice(2, 10)}`;
+      const randBytes = new Uint8Array(8);
+    if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+      globalThis.crypto.getRandomValues(randBytes);
+      k = `dev_${Array.from(randBytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    } else if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.randomUUID) {
+      k = `dev_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    } else {
+      throw new Error('Secure random generator unavailable');
+    }
       localStorage.setItem(DEVICE_KEY_STORAGE, k);
     }
     return k;
