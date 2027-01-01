@@ -5,7 +5,6 @@ import {
   APP_CITY_TAG,
   APP_NAME,
   APP_SHORT_NAME,
-  COHORT_TYPES,
   JOB_TYPES,
   MDS_SPECIALTIES,
   ORGANIZER_WHATSAPP,
@@ -21,8 +20,7 @@ import {
   verifyPassword,
 } from './config';
 import { CircuitBreaker, TTLCache, checkRateLimit, createIdempotencyKey, isMissingColumnError } from './utils/appUtils';
-import { isBatchExpired } from './utils/batchDates';
-import { formatClinicDisplayLabel, resolveCanonicalArea } from './utils/locations';
+import { resolveCanonicalArea } from './utils/locations';
 import { logEvent } from './utils/logger';
 import {
   IconAward,
@@ -47,7 +45,8 @@ import {
   IconX,
 } from './components/Icons';
 import HomeView from './components/HomeView';
-import CohortsView from './components/CohortsView';
+import CaseCloser from './components/CaseCloser';
+import SpecialistDispatch from './components/SpecialistDispatch';
 import JobsView from './components/JobsView';
 import ClinicsView from './components/ClinicsView';
 import ToolsView from './components/ToolsView';
@@ -109,6 +108,7 @@ export default function App() {
   const [learnSubTab, setLearnSubTab] = useState('assistant');
   const [showMoreDrawer, setShowMoreDrawer] = useState(false);
   const [pendingRoute, setPendingRoute] = useState(null);
+  const [dispatchPrefill, setDispatchPrefill] = useState(null);
 
   const [showSamples, setShowSamples] = useState(() => {
     try {
@@ -154,7 +154,7 @@ export default function App() {
   const [legacyUserNeedingPw, setLegacyUserNeedingPw] = useState(null);
   const [newLegacyPw, setNewLegacyPw] = useState('');
   const [fullName, setFullName] = useState('');
-  const [role, setRole] = useState('student_intern');
+  const [role, setRole] = useState('bds');
   const [area, setArea] = useState('');
   const [pincode, setPincode] = useState('');
   const [regNumber, setRegNumber] = useState('');
@@ -166,7 +166,7 @@ export default function App() {
   const [agreedDisclaimer, setAgreedDisclaimer] = useState(false);
 
   // Registration Email OTP state
-  const [regStep, setRegStep] = useState('form'); // 'form' | 'otp'
+  const [regStep, setRegStep] = useState('form');
   const [regOtp, setRegOtp] = useState('');
   const [regBusy, setRegBusy] = useState(false);
   const [pendingProfilePayload, setPendingProfilePayload] = useState(null);
@@ -182,7 +182,7 @@ export default function App() {
   const [linkEmailInput, setLinkEmailInput] = useState('');
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotOtp, setForgotOtp] = useState('');
-  const [forgotStep, setForgotStep] = useState('email'); // 'email' | 'otp' | 'new_password'
+  const [forgotStep, setForgotStep] = useState('email');
   const [forgotProfile, setForgotProfile] = useState(null);
   const [forgotNewPw, setForgotNewPw] = useState('');
   const [forgotBusy, setForgotBusy] = useState(false);
@@ -233,23 +233,23 @@ export default function App() {
   }
 
   function navigate(targetTab, sub) {
-    if (targetTab === 'admin') {
+    const resolvedTab = targetTab === 'cohorts' ? 'case_closer' : targetTab;
+    if (resolvedTab === 'admin') {
       setTab('admin');
       setShowMoreDrawer(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (!user && targetTab !== 'home') {
-      setPendingRoute({ targetTab, sub });
+    if (!user && resolvedTab !== 'home') {
+      setPendingRoute({ targetTab: resolvedTab, sub });
       setAuthMode('login');
       setShowAuthModal(true);
       return;
     }
-    setTab(targetTab);
-    if (targetTab === 'cohorts' && sub !== 'keep_clinic') setClinicFilter(null);
-    if (targetTab === 'clinics' && sub) setClinicsSubTab(sub);
-    if (targetTab === 'tools' && sub) setToolsSubTab(sub);
-    if (targetTab === 'learn' && sub) setLearnSubTab(sub);
+    setTab(resolvedTab);
+    if (resolvedTab === 'clinics' && sub) setClinicsSubTab(sub);
+    if (resolvedTab === 'tools' && sub) setToolsSubTab(sub);
+    if (resolvedTab === 'learn' && sub) setLearnSubTab(sub);
     setShowMoreDrawer(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -374,7 +374,7 @@ export default function App() {
         supabase
           .from('listings')
           .select(
-            'id, clinic_id, listing_type, title, description, eligible_roles, student_fee, duration_days, max_seats, schedule_dates, batch_start_date, batch_end_date, auto_hide_expired, rental_meta, case_tags, salary_info, status, created_at, clinics(id, clinic_name, branch_label, area, area_key, pincode, address, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees)'
+            'id, clinic_id, listing_type, title, description, eligible_roles, student_fee, duration_days, max_seats, schedule_dates, rental_meta, case_tags, salary_info, status, created_at, clinics(id, clinic_name, branch_label, area, area_key, pincode, address, google_maps_url, num_chairs, equipment_tags, is_verified, accepts_observers, accepts_mentees)'
           )
           .eq('status', 'open')
           .order('created_at', { ascending: false }),
@@ -393,9 +393,6 @@ export default function App() {
       if (listRes.error) {
         if (isMissingColumnError(listRes.error, 'rental_meta')) setRentalReady(false);
         const missingNewListCols =
-          isMissingColumnError(listRes.error, 'batch_start_date') ||
-          isMissingColumnError(listRes.error, 'batch_end_date') ||
-          isMissingColumnError(listRes.error, 'auto_hide_expired') ||
           isMissingColumnError(listRes.error, 'branch_label') ||
           isMissingColumnError(listRes.error, 'area_key') ||
           isMissingColumnError(listRes.error, 'rental_meta');
@@ -530,12 +527,13 @@ export default function App() {
       if (targetTab === 'learn' && sub) setLearnSubTab(sub);
       return;
     }
-    if (profile.role === 'clinic') setTab('my_clinic');
+    if (profile.role === 'clinic') setTab('case_closer');
+    else if (profile.role === 'mds') setTab('dispatch');
     else if (profile.role === 'assistant') {
       setTab('learn');
       setLearnSubTab('assistant');
     } else {
-      setTab('cohorts');
+      setTab('case_closer');
     }
   }
 
@@ -899,7 +897,7 @@ export default function App() {
         item.listing_type === 'job_visiting_mds' ||
         item.listing_type === 'mentorship')
     ) {
-      notify('Unregistered interns/students can only reserve Observership cohorts or assistant openings.', 'error');
+      notify('Unregistered interns/students can only view assistant openings.', 'error');
       return;
     }
     setBookingNote('');
@@ -909,11 +907,6 @@ export default function App() {
   async function confirmBooking(e) {
     e.preventDefault();
     if (!activeListing || !user) return;
-    if (isBatchExpired(activeListing)) {
-      notify('This batch date is over and bookings are closed.', 'error');
-      setActiveListing(null);
-      return;
-    }
     setSubmittingBooking(true);
     try {
       const { data: existing } = await supabase
@@ -925,7 +918,7 @@ export default function App() {
         .maybeSingle();
 
       if (existing) {
-        notify('You already requested this slot. Check Requests.', 'error');
+        notify('You already submitted an application for this listing. Check Requests.', 'error');
         setActiveListing(null);
         return;
       }
@@ -950,10 +943,10 @@ export default function App() {
       if (error) throw error;
       publicCache.invalidate('public_snapshot');
 
-      const summary = `Hi! I requested "${activeListing.title}" at ${activeListing.clinics?.clinic_name} (${activeListing.clinics?.area}) via ${APP_NAME}. Name: ${user.full_name}, Role: ${ROLE_LABELS[user.role]}, Phone: ${user.phone}.${bookingNote.trim() ? ` Note: ${bookingNote.trim()}` : ''}`;
+      const summary = `Hi! I applied for "${activeListing.title}" at ${activeListing.clinics?.clinic_name} (${activeListing.clinics?.area}) via ${APP_NAME}. Name: ${user.full_name}, Role: ${ROLE_LABELS[user.role]}, Phone: ${user.phone}.${bookingNote.trim() ? ` Note: ${bookingNote.trim()}` : ''}`;
 
       setActiveListing(null);
-      notify('Request submitted! Seat is reserved once UPI payment is approved.');
+      notify('Application submitted!');
       await Promise.all([loadPublicData(true), fetchMyRequests(user.id)]);
 
       if (hasValidOrganizerWhatsApp()) {
@@ -981,12 +974,12 @@ export default function App() {
 
   const stats = useMemo(
     () => ({
-      cohorts: listings.filter((l) => COHORT_TYPES.includes(l.listing_type) && !isBatchExpired(l)).length,
       jobs: listings.filter((l) => JOB_TYPES.includes(l.listing_type)).length,
       clinics: clinics.length,
       questions: mentorQuestions.length,
+      consultants: consultants.length,
     }),
-    [listings, clinics, mentorQuestions]
+    [listings, clinics, mentorQuestions, consultants]
   );
 
   if (!isSupabaseConfigured) {
@@ -1022,7 +1015,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         {user && (
           <nav className="desktop-nav">
             <button className={tab === 'home' ? 'active' : ''} onClick={() => navigate('home')}>Home</button>
-            <button className={tab === 'cohorts' ? 'active' : ''} onClick={() => navigate('cohorts')}>Cohorts</button>
+            <button className={tab === 'case_closer' ? 'active' : ''} onClick={() => navigate('case_closer')}>Case Closer</button>
+            <button className={tab === 'dispatch' ? 'active' : ''} onClick={() => navigate('dispatch')}>Specialist Dispatch</button>
             <button className={tab === 'jobs' ? 'active' : ''} onClick={() => navigate('jobs')}>Jobs &amp; MDS</button>
             <button className={tab === 'clinics' ? 'active' : ''} onClick={() => navigate('clinics')}>Clinics</button>
             <button className={tab === 'tools' ? 'active' : ''} onClick={() => navigate('tools', 'calc')}>Tools</button>
@@ -1151,21 +1145,25 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             />
           ) : (
             <>
-              {tab === 'cohorts' && (
-                <CohortsView
+              {tab === 'case_closer' && (
+                <CaseCloser
                   user={user}
-                  listings={listings}
-                  seatCounts={seatCounts}
-                  loading={loading}
-                  showSamples={showSamples}
-                  onToggleSamples={toggleSamples}
-                  geoQuery={geoQuery}
-                  onGeoQuery={setGeoQuery}
-                  clinicFilter={clinicFilter}
-                  onClearClinicFilter={() => setClinicFilter(null)}
-                  onRefresh={() => loadPublicData(true)}
-                  onApply={startApplyFlow}
-                  onHostCohort={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
+                  myClinic={myClinic}
+                  onSendToDispatch={(prefill) => {
+                    setDispatchPrefill(prefill);
+                    navigate('dispatch');
+                  }}
+                  notify={notify}
+                />
+              )}
+
+              {tab === 'dispatch' && (
+                <SpecialistDispatch
+                  user={user}
+                  myClinic={myClinic}
+                  prefillCase={dispatchPrefill}
+                  onClearPrefill={() => setDispatchPrefill(null)}
+                  notify={notify}
                 />
               )}
 
@@ -1203,14 +1201,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                   geoQuery={geoQuery}
                   onGeoQuery={setGeoQuery}
                   onRefresh={() => loadPublicData(true)}
-                  onJumpToSlots={(clinicObj) => {
-                    setClinicFilter({
-                      id: clinicObj.id,
-                      label: formatClinicDisplayLabel(clinicObj),
-                    });
-                    setGeoQuery('');
-                    navigate('cohorts', 'keep_clinic');
-                  }}
+                  onJumpToSlots={() => navigate('clinics', 'rental')}
                   onAddClinic={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
                   onHostRental={() => (user.role === 'clinic' ? navigate('my_clinic') : openRoleSignup('clinic'))}
                   notify={notify}
@@ -1281,12 +1272,12 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
 
               {tab === 'requests' && (
                 <section className="panel-card">
-                  <h2>My Requests &amp; Applications</h2>
+                  <h2>My Applications &amp; Requests</h2>
                   <p className="muted small" style={{ marginTop: 4 }}>
-                    Cohort seats are reserved only after UPI payment approval. You can cancel pending or approved requests below.
+                    Track your job applications and chair requests below. You can cancel pending or approved requests anytime.
                   </p>
                   {myRequests.length === 0 ? (
-                    <p className="muted" style={{ marginTop: 12 }}>No cohort seats or jobs requested yet.</p>
+                    <p className="muted" style={{ marginTop: 12 }}>No applications or requests submitted yet.</p>
                   ) : (
                     <div className="table-wrap" style={{ marginTop: 12 }}>
                       <table>
@@ -1343,10 +1334,10 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             <button onClick={handleInstallApp}>Install App</button>
             {user && (
               <>
-                <button onClick={() => navigate('cohorts')}>Cohorts</button>
+                <button onClick={() => navigate('case_closer')}>Case Closer</button>
+                <button onClick={() => navigate('dispatch')}>Dispatch</button>
                 <button onClick={() => navigate('jobs')}>Jobs</button>
                 <button onClick={() => navigate('tools', 'calc')}>Cost Calc</button>
-                <button onClick={() => navigate('learn', 'assistant')}>Academy</button>
               </>
             )}
             <button className="footer-admin-link" onClick={() => navigate('admin')}>Admin</button>
@@ -1360,20 +1351,20 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
             <IconHome size={19} />
             <span>Home</span>
           </button>
-          <button className={tab === 'cohorts' ? 'active' : ''} onClick={() => navigate('cohorts')}>
-            <IconStethoscope size={19} />
-            <span>Cohorts</span>
+          <button className={tab === 'case_closer' ? 'active' : ''} onClick={() => navigate('case_closer')}>
+            <IconFileText size={19} />
+            <span>Closer</span>
           </button>
-          <button className={tab === 'jobs' ? 'active' : ''} onClick={() => navigate('jobs')}>
-            <IconBriefcase size={19} />
-            <span>Jobs</span>
+          <button className={tab === 'dispatch' ? 'active' : ''} onClick={() => navigate('dispatch')}>
+            <IconStethoscope size={19} />
+            <span>Dispatch</span>
           </button>
           <button className={tab === 'tools' ? 'active' : ''} onClick={() => navigate('tools', 'calc')}>
             <IconCalculator size={19} />
             <span>Tools</span>
           </button>
           <button
-            className={['clinics', 'learn', 'market', 'my_clinic', 'requests'].includes(tab) ? 'active' : ''}
+            className={['jobs', 'clinics', 'learn', 'market', 'my_clinic', 'requests'].includes(tab) ? 'active' : ''}
             onClick={() => setShowMoreDrawer(true)}
           >
             <IconGrid size={19} />
@@ -1390,6 +1381,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
               <button className="icon-close" onClick={() => setShowMoreDrawer(false)}><IconX size={18} /></button>
             </div>
             <div className="drawer-grid">
+              <button onClick={() => navigate('jobs')}><IconBriefcase size={18} /> Jobs &amp; MDS</button>
               <button onClick={() => navigate('clinics', 'directory')}><IconBuilding size={18} /> Clinics Directory</button>
               <button onClick={() => navigate('clinics', 'rental')}><IconStethoscope size={18} /> Chair Rental</button>
               <button onClick={() => navigate('tools', 'checklist')}><IconClipboardCheck size={18} /> Ops Checklist</button>
@@ -1586,11 +1578,11 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 <input type="email" placeholder="Recovery Email Address (for Forgot Password)" value={email} onChange={(e) => setEmail(e.target.value)} required />
                 <input type="password" minLength={6} placeholder="Create Password (min 6 chars)" value={password} onChange={(e) => setPassword(e.target.value)} required />
                 <select value={role} onChange={(e) => setRole(e.target.value)}>
-                  <option value="student_intern">Final-Year / Intern (Observership Cohorts Only)</option>
                   <option value="bds">Registered BDS Graduate</option>
                   <option value="mds">Registered MDS Specialist / Visiting Consultant</option>
                   <option value="clinic">Clinic Owner (Host / Hire)</option>
                   <option value="assistant">Dental Assistant (Training &amp; Jobs)</option>
+                  <option value="student_intern">Final-Year / Intern</option>
                 </select>
                 <div className="form-grid-2">
                   <AreaAutocomplete
@@ -1627,7 +1619,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
                 <label className="disclaimer-check">
                   <input type="checkbox" checked={agreedDisclaimer} onChange={(e) => setAgreedDisclaimer(e.target.checked)} required />
                   <span>
-                    I understand {APP_NAME} is a facilitator only. Unregistered students/interns may observe and assist on models only — no diagnosis, prescriptions, or live-patient procedures.
+                    I understand {APP_NAME} is a facilitator only. Registered clinicians remain responsible for diagnosis, prescriptions, and patient care.
                   </span>
                 </label>
                 <button type="submit" className="btn-primary btn-block" disabled={regBusy}>
@@ -1643,26 +1635,21 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...`}</pre>
         <div className="modal-backdrop" onClick={() => setActiveListing(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <h2>{activeListing.student_fee > 0 ? 'Reserve Cohort Seat' : 'Apply for Role'}</h2>
+              <h2>Apply for Role</h2>
               <button className="icon-close" onClick={() => setActiveListing(null)}><IconX size={18} /></button>
             </div>
             <p>
               <strong>{activeListing.title}</strong> at {activeListing.clinics?.clinic_name} ({activeListing.clinics?.area})
             </p>
-            {activeListing.student_fee > 0 && (
-              <p className="modal-price">
-                Pilot fee: <strong>{formatINR(activeListing.student_fee)}</strong> — pay via UPI on WhatsApp after confirmation. Seat is reserved only after approval.
-              </p>
-            )}
             <form onSubmit={confirmBooking} className="form-stack">
               <textarea
                 rows="3"
-                placeholder="Optional note (preferred timings, experience, cases you want to observe)..."
+                placeholder="Optional note (preferred timings, experience)..."
                 value={bookingNote}
                 onChange={(e) => setBookingNote(e.target.value)}
               />
               <button type="submit" className="btn-primary btn-block" disabled={submittingBooking}>
-                {submittingBooking ? 'Submitting...' : activeListing.student_fee > 0 ? 'Submit Seat Request' : 'Submit Application'}
+                {submittingBooking ? 'Submitting...' : 'Submit Application'}
               </button>
             </form>
           </div>
