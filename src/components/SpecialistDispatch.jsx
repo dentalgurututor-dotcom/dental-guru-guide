@@ -42,7 +42,6 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
   const [showForm, setShowForm] = useState(Boolean(prefillCase));
   const [form, setForm] = useState(DEFAULT_FORM);
 
-  // Claim modal state
   const [claimingCase, setClaimingCase] = useState(null);
   const [claimSlot, setClaimSlot] = useState('');
   const [claimNote, setClaimNote] = useState('');
@@ -69,14 +68,8 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
     setLoading(true);
     try {
       const [caseRes, claimRes] = await Promise.all([
-        supabase
-          .from('pending_specialist_cases')
-          .select('*')
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('specialist_claims')
-          .select('*')
-          .order('created_at', { ascending: false }),
+        supabase.from('pending_specialist_cases').select('*').order('created_at', { ascending: false }),
+        supabase.from('specialist_claims').select('*').order('created_at', { ascending: false }),
       ]);
 
       if (caseRes.error) throw caseRes.error;
@@ -173,7 +166,7 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
       setClaimingCase(null);
       setClaimSlot('');
       setClaimNote('');
-      if (notify) notify('Slot claimed! The clinic can now coordinate timing.');
+      if (notify) notify('Slot claimed! Use WhatsApp to coordinate exact timing.');
       await loadCases();
     } catch (err) {
       if (notify) notify(`Claim failed: ${err.message}`, 'error');
@@ -194,6 +187,31 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
     } catch (err) {
       if (notify) notify(`Update failed: ${err.message}`, 'error');
     }
+  }
+
+  function handleWhatsAppCoordinate(caseItem, claim) {
+    const estPayout = Math.round((Number(caseItem.quoted_amount || 0) * Number(caseItem.split_pct || 0)) / 100);
+    const msg = [
+      `Hi ${claim?.specialist_name || ''}, coordinating on the claimed MAIT Dispatch case:`,
+      '',
+      `*Case:* ${caseItem.case_title} (${caseItem.specialty})`,
+      `*Clinic:* ${caseItem.clinic_name} — ${caseItem.area}`,
+      `*Quote / Split:* ${formatINR(caseItem.quoted_amount)} · ${caseItem.split_pct}% (${formatINR(estPayout)})`,
+      claim?.proposed_slot ? `*Proposed Slot:* ${claim.proposed_slot}` : '',
+      claim?.note ? `*Note:* ${claim.note}` : '',
+      '',
+      'Please confirm if this slot works and share any equipment requirements.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const digits = String(claim?.specialist_phone || '').replace(/\D/g, '');
+    const waTarget = digits.length === 10 ? `91${digits}` : digits;
+    const url = waTarget
+      ? `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 
   const areaCounts = useMemo(() => {
@@ -260,7 +278,6 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
         </div>
       </div>
 
-      {/* Post Pending Case Form */}
       {showForm && (
         <form
           onSubmit={handleCreateCase}
@@ -349,7 +366,6 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
         </form>
       )}
 
-      {/* Neighborhood Cluster Quick Pills */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <button
           type="button"
@@ -372,7 +388,6 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
           ))}
       </div>
 
-      {/* Filters */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
         <select value={areaFilter} onChange={(e) => setAreaFilter(e.target.value)}>
           <option value="ALL">All Neighborhoods</option>
@@ -396,7 +411,6 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
         </select>
       </div>
 
-      {/* Clustered Cases List */}
       {groupedByArea.length === 0 ? (
         <div style={{ padding: 24, textAlign: 'center', borderRadius: 12, border: '1px dashed var(--border, #cbd5e1)' }}>
           <p className="muted" style={{ margin: 0 }}>
@@ -421,6 +435,7 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
                 {areaCases.map((c) => {
                   const estPayout = Math.round((Number(c.quoted_amount || 0) * Number(c.split_pct || 0)) / 100);
                   const caseClaims = claimsByCase[c.id] || [];
+                  const primaryClaim = caseClaims[0] || null;
                   const isOwner = user?.id && c.created_by === user.id;
 
                   return (
@@ -453,10 +468,10 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
 
                       {c.notes && <p className="muted small" style={{ margin: 0 }}>{c.notes}</p>}
 
-                      {caseClaims.length > 0 && (
+                      {primaryClaim && (
                         <div className="small" style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(15, 118, 110, 0.06)' }}>
-                          Claimed by <strong>{caseClaims[0].specialist_name}</strong>
-                          {caseClaims[0].proposed_slot ? ` · ${caseClaims[0].proposed_slot}` : ''}
+                          Claimed by <strong>{primaryClaim.specialist_name}</strong>
+                          {primaryClaim.proposed_slot ? ` · ${primaryClaim.proposed_slot}` : ''}
                         </div>
                       )}
 
@@ -474,10 +489,19 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
                             Claim Slot
                           </button>
                         )}
-                        {c.status === 'claimed' && (
+                        {primaryClaim && (
                           <button
                             type="button"
                             className="btn-primary btn-sm"
+                            onClick={() => handleWhatsAppCoordinate(c, primaryClaim)}
+                          >
+                            WhatsApp Coordinate
+                          </button>
+                        )}
+                        {c.status === 'claimed' && (
+                          <button
+                            type="button"
+                            className="btn-ghost btn-sm"
                             onClick={() => handleStatusChange(c.id, 'completed')}
                           >
                             Mark Completed
@@ -502,7 +526,6 @@ export default function SpecialistDispatch({ user, myClinic, prefillCase, onClea
         </div>
       )}
 
-      {/* Claim Slot Modal */}
       {claimingCase && (
         <div className="modal-backdrop" onClick={() => setClaimingCase(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
